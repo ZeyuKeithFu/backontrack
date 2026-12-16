@@ -26,7 +26,7 @@ function bootstrap() {
   const engine = createGameEngine({ platform, world, audio, controls });
   const ui = createUI({ platform, world, audio, controls, engine });
 
-  // Register WeChat native share cards
+  // Register WeChat native share cards (platform.js injects resolved wxfile:// share card imageUrl)
   platform.registerShareHandlers(() => ({
     title: platform.formatShareTitle(engine.score, engine.landedCount),
   }));

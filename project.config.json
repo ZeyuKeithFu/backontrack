@@ -3,10 +3,10 @@
   "miniprogramRoot": "minigame/",
   "compileType": "game",
   "libVersion": "3.4.0",
-  "appid": "touristappid",
+  "appid": "wxa61b63c36754a15b",
   "projectname": "backontrack-minigame",
   "setting": {
-    "urlCheck": false,
+    "urlCheck": true,
     "es6": true,
     "enhance": true,
     "postcss": false,
@@ -24,7 +24,39 @@
     "packNpmRelationList": [],
     "minifyWXSS": true,
     "showShadowRootInWxmlPanel": true,
-    "ignoreUploadUnusedFiles": true
+    "ignoreUploadUnusedFiles": false,
+    "ignoreDevUnusedFiles": false,
+    "compileWorklet": false,
+    "uglifyFileName": false,
+    "uploadWithSourceMap": true,
+    "minifyWXML": true,
+    "localPlugins": false,
+    "disableUseStrict": false,
+    "useCompilerPlugins": false,
+    "condition": false,
+    "swc": false,
+    "disableSWC": true
   },
-  "condition": {}
+  "packOptions": {
+    "ignore": [
+      {
+        "value": "index.html",
+        "type": "file"
+      },
+      {
+        "value": "**/.DS_Store",
+        "type": "glob"
+      }
+    ],
+    "include": [
+      {
+        "value": "assets",
+        "type": "folder"
+      }
+    ]
+  },
+  "condition": {},
+  "simulatorPluginLibVersion": {},
+  "isGameTourist": false,
+  "editorSetting": {}
 }

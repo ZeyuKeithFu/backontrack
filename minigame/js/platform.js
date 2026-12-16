@@ -4,12 +4,13 @@
  */
 
 const STORAGE_PREFIX = 'bot_island_v1_';
+const SHARE_IMAGE_ASSET = 'assets/share_card.jpg';
 
 export function createPlatform() {
   const isWeChat =
     typeof wx !== 'undefined' &&
     typeof wx.createCanvas === 'function' &&
-    typeof wx.getSystemInfoSync === 'function';
+    (typeof wx.getWindowInfo === 'function' || typeof wx.getSystemInfoSync === 'function');
 
   let canvas = null;
   let ctx = null;
@@ -28,6 +29,68 @@ export function createPlatform() {
 
   // Active pointer tracking for browser mouse/touch unification
   let mouseDown = false;
+  let shareImagePath = SHARE_IMAGE_ASSET;
+
+  function prepareWeChatShareImage() {
+    if (!isWeChat) return;
+    const candidates = [SHARE_IMAGE_ASSET, `/${SHARE_IMAGE_ASSET}`];
+
+    // 1) Synchronous fast path: copy bundled JPG bytes into wx.env.USER_DATA_PATH (wxfile://usr/...)
+    if (typeof wx.getFileSystemManager === 'function' && wx.env && wx.env.USER_DATA_PATH) {
+      const fs = wx.getFileSystemManager();
+      const target = `${wx.env.USER_DATA_PATH}/bot_share_card_v1.jpg`;
+      for (let i = 0; i < candidates.length; i++) {
+        try {
+          const bytes = fs.readFileSync(candidates[i]);
+          if (bytes) {
+            fs.writeFileSync(target, bytes);
+            shareImagePath = target;
+            break;
+          }
+        } catch (e) {
+          // Try next candidate path
+        }
+      }
+    }
+
+    // 2) Universal native path: draw onto 500x400 offscreen canvas -> toTempFilePath (wxfile://tmp_...)
+    if (typeof wx.createImage === 'function') {
+      try {
+        const img = wx.createImage();
+        img.onload = () => {
+          try {
+            const off = wx.createCanvas();
+            off.width = 500;
+            off.height = 400;
+            const octx = off.getContext('2d');
+            octx.drawImage(img, 0, 0, 500, 400);
+            if (typeof off.toTempFilePath === 'function') {
+              off.toTempFilePath({
+                x: 0,
+                y: 0,
+                width: 500,
+                height: 400,
+                destWidth: 500,
+                destHeight: 400,
+                fileType: 'jpg',
+                quality: 0.9,
+                success(res) {
+                  if (res && res.tempFilePath) {
+                    shareImagePath = res.tempFilePath;
+                  }
+                },
+              });
+            }
+          } catch (e) {
+            // Keep USER_DATA_PATH fallback
+          }
+        };
+        img.src = SHARE_IMAGE_ASSET;
+      } catch (e) {
+        // Keep existing shareImagePath
+      }
+    }
+  }
 
   function initMetrics() {
     if (isWeChat) {
@@ -224,6 +287,7 @@ export function createPlatform() {
   }
   initMetrics();
   bindEvents();
+  prepareWeChatShareImage();
 
   return {
     isWeChat,
@@ -329,11 +393,18 @@ export function createPlatform() {
 
     registerShareHandlers(getShareData) {
       if (!isWeChat) return;
+      const buildPayload = () => {
+        const data = (typeof getShareData === 'function' ? getShareData() : null) || {};
+        return {
+          ...data,
+          imageUrl: data.imageUrl || shareImagePath,
+        };
+      };
       if (typeof wx.onShareAppMessage === 'function') {
-        wx.onShareAppMessage(() => getShareData());
+        wx.onShareAppMessage(buildPayload);
       }
       if (typeof wx.onShareTimeline === 'function') {
-        wx.onShareTimeline(() => getShareData());
+        wx.onShareTimeline(buildPayload);
       }
     },
 
@@ -349,7 +420,7 @@ export function createPlatform() {
     shareGame(score, bestScore, landedCount = 0) {
       const title = this.formatShareTitle(score, landedCount);
       if (isWeChat && typeof wx.shareAppMessage === 'function') {
-        wx.shareAppMessage({ title });
+        wx.shareAppMessage({ title, imageUrl: shareImagePath });
         return { shared: true, text: '已唤起微信分享' };
       }
       if (typeof navigator !== 'undefined' && navigator.share) {
