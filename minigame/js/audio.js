@@ -20,26 +20,40 @@ const SFX_FILES = {
 };
 
 const BGM_FILE = 'assets/audio/bgm_island.m4a';
+const BGM_VOLUME_WEB = 0.34;
+const BGM_VOLUME_WX = 0.36;
 
 export function createAudioManager(platform) {
   let sfxEnabled = platform.getStorage('sfxEnabled', true);
   let bgmEnabled = platform.getStorage('bgmEnabled', true);
-  let unlocked = false;
+  // WeChat Mini Game supports InnerAudioContext auto-play on launch;
+  // Web browsers require an active AudioContext or first user gesture.
+  let unlocked = !!platform.isWeChat;
   let bgmPlaying = false;
+  let bgmPausedByGame = false;
+  let appHidden = false;
+  let audioInterrupted = false;
 
   // Web Audio state
   let audioCtx = null;
   const webBuffers = Object.create(null);
   let webBgmNode = null;
-  let webBgmGain = null;
+  let webBgmNodeGain = null;
+  let webBgmStartedAt = null;
+  let webBgmOffset = 0;
   let loadingStarted = false;
 
   // WeChat InnerAudioContext state
   let wxBgm = null;
+  let wxBgmConfirmedPlaying = false;
   const wxSfxPools = Object.create(null);
 
   // Throttle repetitive warning pings
   const lastPlayedAt = Object.create(null);
+
+  function shouldPlayBgm() {
+    return bgmEnabled && !bgmPausedByGame && !appHidden && !audioInterrupted;
+  }
 
   function ensureWebAudio() {
     if (platform.isWeChat || audioCtx) return audioCtx;
@@ -47,9 +61,19 @@ export function createAudioManager(platform) {
     if (!AC) return null;
     try {
       audioCtx = new AC();
-      webBgmGain = audioCtx.createGain();
-      webBgmGain.gain.value = bgmEnabled ? 0.34 : 0.0;
-      webBgmGain.connect(audioCtx.destination);
+      if (audioCtx.state === 'running') {
+        unlocked = true;
+      }
+      audioCtx.onstatechange = () => {
+        if (!audioCtx) return;
+        if (audioCtx.state === 'running') {
+          unlocked = true;
+          if (webBgmNode && webBgmStartedAt === null) {
+            webBgmStartedAt = audioCtx.currentTime;
+          }
+          syncBgm();
+        }
+      };
     } catch (e) {
       audioCtx = null;
     }
@@ -69,8 +93,11 @@ export function createAudioManager(platform) {
         const arr = await res.arrayBuffer();
         const buf = await ac.decodeAudioData(arr);
         webBuffers[key] = buf;
-        if (key === 'bgm' && unlocked && bgmEnabled && !bgmPlaying) {
-          startBgm();
+        if (key === 'bgm') {
+          if (ac.state === 'running') {
+            unlocked = true;
+          }
+          syncBgm();
         }
       } catch (e) {
         // Fallback oscillator will handle any failed decode
@@ -81,16 +108,92 @@ export function createAudioManager(platform) {
     loadOne('bgm', BGM_FILE);
   }
 
+  function resetWeChatBgm() {
+    wxBgmConfirmedPlaying = false;
+    bgmPlaying = false;
+    if (wxBgm) {
+      const old = wxBgm;
+      wxBgm = null;
+      try {
+        old.autoplay = false;
+        old.stop();
+        if (typeof old.destroy === 'function') old.destroy();
+      } catch (e) {}
+    }
+  }
+
   function initWeChatBgm() {
-    if (!platform.isWeChat || wxBgm) return;
+    if (!platform.isWeChat || wxBgm) return false;
     try {
-      wxBgm = wx.createInnerAudioContext();
-      wxBgm.src = BGM_FILE;
-      wxBgm.loop = true;
-      wxBgm.volume = 0.36;
-      wxBgm.obeyMuteSwitch = true;
+      const ctx = wx.createInnerAudioContext();
+      ctx.loop = true;
+      ctx.volume = BGM_VOLUME_WX;
+      ctx.obeyMuteSwitch = true;
+
+      if (typeof ctx.onPlay === 'function') {
+        ctx.onPlay(() => {
+          if (wxBgm !== ctx) return;
+          wxBgmConfirmedPlaying = true;
+          bgmPlaying = true;
+        });
+      }
+      if (typeof ctx.onPause === 'function') {
+        ctx.onPause(() => {
+          if (wxBgm !== ctx) return;
+          wxBgmConfirmedPlaying = false;
+          bgmPlaying = false;
+        });
+      }
+      if (typeof ctx.onStop === 'function') {
+        ctx.onStop(() => {
+          if (wxBgm !== ctx) return;
+          wxBgmConfirmedPlaying = false;
+          bgmPlaying = false;
+        });
+      }
+      if (typeof ctx.onEnded === 'function') {
+        ctx.onEnded(() => {
+          if (wxBgm !== ctx) return;
+          wxBgmConfirmedPlaying = false;
+          bgmPlaying = false;
+          // Defensive fallback only if native loop=true failed to wrap automatically
+          setTimeout(() => {
+            if (wxBgm === ctx && shouldPlayBgm() && !wxBgmConfirmedPlaying) {
+              startBgm();
+            }
+          }, 60);
+        });
+      }
+      if (typeof ctx.onError === 'function') {
+        ctx.onError((err) => {
+          if (typeof console !== 'undefined' && console.warn) {
+            console.warn('[audio] wxBgm error:', err);
+          }
+          if (wxBgm !== ctx) return;
+          resetWeChatBgm();
+        });
+      }
+      if (typeof ctx.onCanplay === 'function') {
+        ctx.onCanplay(() => {
+          if (wxBgm !== ctx) return;
+          if (shouldPlayBgm() && !wxBgmConfirmedPlaying) {
+            try {
+              ctx.loop = true;
+              ctx.volume = BGM_VOLUME_WX;
+              ctx.play();
+            } catch (e) {}
+          }
+        });
+      }
+
+      wxBgm = ctx;
+      // Enable native autoplay on cold launch when BGM should play on the title screen
+      ctx.autoplay = shouldPlayBgm();
+      ctx.src = BGM_FILE;
+      return true;
     } catch (e) {
       wxBgm = null;
+      return false;
     }
   }
 
@@ -98,11 +201,20 @@ export function createAudioManager(platform) {
     if (!platform.isWeChat || !SFX_FILES[name]) return;
     try {
       if (!wxSfxPools[name]) {
+        const poolSize = name === 'select' || name === 'snap' || name === 'land' ? 2 : 1;
         wxSfxPools[name] = { idx: 0, list: [] };
-        for (let i = 0; i < 3; i++) {
+        for (let i = 0; i < poolSize; i++) {
           const ctx = wx.createInnerAudioContext();
           ctx.src = SFX_FILES[name];
           ctx.obeyMuteSwitch = true;
+          if (typeof ctx.onEnded === 'function') {
+            ctx.onEnded(() => {
+              // Recover BGM if a device paused the BGM channel while SFX played
+              if (shouldPlayBgm() && wxBgm && (!wxBgmConfirmedPlaying || wxBgm.paused === true)) {
+                startBgm();
+              }
+            });
+          }
           wxSfxPools[name].list.push(ctx);
         }
       }
@@ -132,9 +244,22 @@ export function createAudioManager(platform) {
       warning: 980,
       fuel: 740,
       lost: 300,
-      crash: 110,
+      crash: 185,
     };
-    osc.type = name === 'crash' ? 'sawtooth' : 'sine';
+    if (name === 'crash') {
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(185, now);
+      osc.frequency.exponentialRampToValueAtTime(82, now + 0.22);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.10, now + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+      osc.connect(gain);
+      gain.connect(ac.destination);
+      osc.start(now);
+      osc.stop(now + 0.25);
+      return;
+    }
+    osc.type = 'sine';
     osc.frequency.setValueAtTime(freqMap[name] || 520, now);
     gain.gain.setValueAtTime(0.14, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
@@ -144,69 +269,141 @@ export function createAudioManager(platform) {
     osc.stop(now + 0.17);
   }
 
-  function startBgm() {
-    if (!bgmEnabled || bgmPlaying) return;
+  function startBgm(fromUserGesture = false) {
+    if (!shouldPlayBgm()) return;
     if (platform.isWeChat) {
       initWeChatBgm();
-      if (wxBgm) {
-        try {
-          wxBgm.play();
-          bgmPlaying = true;
-        } catch (e) {
-          // Wait for next gesture
-        }
-      }
-    } else {
-      const ac = ensureWebAudio();
-      if (!ac || !webBuffers.bgm) return;
-      if (ac.state === 'suspended') {
-        ac.resume().catch(() => {});
-      }
+      if (!wxBgm) return;
+      // Only skip if WeChat actually confirmed playback via onPlay AND reports not paused
+      if (wxBgmConfirmedPlaying && wxBgm.paused !== true) return;
       try {
-        if (webBgmNode) {
-          webBgmNode.stop();
-          webBgmNode.disconnect();
-        }
-        const src = ac.createBufferSource();
-        src.buffer = webBuffers.bgm;
-        src.loop = true;
-        src.connect(webBgmGain);
-        webBgmGain.gain.setValueAtTime(0.34, ac.currentTime);
-        src.start(0);
-        webBgmNode = src;
-        bgmPlaying = true;
+        wxBgm.loop = true;
+        wxBgm.volume = BGM_VOLUME_WX;
+        wxBgm.play();
       } catch (e) {
+        wxBgmConfirmedPlaying = false;
         bgmPlaying = false;
       }
+      return;
+    }
+
+    const ac = ensureWebAudio();
+    if (!ac || !webBuffers.bgm) return;
+    if (ac.state !== 'running') {
+      if (!fromUserGesture && !unlocked) return;
+      ac.resume()
+        .then(() => {
+          if (audioCtx && audioCtx.state === 'running') {
+            unlocked = true;
+            if (webBgmNode && webBgmStartedAt === null) {
+              webBgmStartedAt = audioCtx.currentTime;
+            }
+            syncBgm();
+          }
+        })
+        .catch(() => {});
+      // Outside a user gesture, wait until AudioContext is running before creating node
+      if (!fromUserGesture) return;
+    }
+    if (bgmPlaying && webBgmNode) return;
+
+    try {
+      const src = ac.createBufferSource();
+      src.buffer = webBuffers.bgm;
+      src.loop = true;
+      const nodeGain = ac.createGain();
+      nodeGain.gain.value = BGM_VOLUME_WEB;
+      src.connect(nodeGain);
+      nodeGain.connect(ac.destination);
+
+      const duration = webBuffers.bgm.duration || 0;
+      const offset = duration > 0 ? webBgmOffset % duration : 0;
+      src.start(0, offset);
+      webBgmNode = src;
+      webBgmNodeGain = nodeGain;
+      webBgmStartedAt = ac.state === 'running' ? ac.currentTime : null;
+      bgmPlaying = true;
+    } catch (e) {
+      bgmPlaying = false;
     }
   }
 
   function pauseBgm() {
-    if (!bgmPlaying) return;
     if (platform.isWeChat) {
+      wxBgmConfirmedPlaying = false;
+      bgmPlaying = false;
       if (wxBgm) {
         try {
+          wxBgm.autoplay = false;
           wxBgm.pause();
         } catch (e) {}
       }
-    } else if (webBgmNode) {
-      try {
-        webBgmNode.stop();
-        webBgmNode.disconnect();
-      } catch (e) {}
+      return;
+    }
+
+    if (webBgmNode) {
+      const duration = webBuffers.bgm ? webBuffers.bgm.duration : 0;
+      if (audioCtx && duration > 0 && webBgmStartedAt !== null) {
+        webBgmOffset =
+          (webBgmOffset + Math.max(0, audioCtx.currentTime - webBgmStartedAt)) % duration;
+      }
+      const oldNode = webBgmNode;
+      const oldGain = webBgmNodeGain;
       webBgmNode = null;
+      webBgmNodeGain = null;
+      webBgmStartedAt = null;
+      try {
+        oldNode.stop();
+      } catch (e) {}
+      try {
+        oldNode.disconnect();
+        if (oldGain) oldGain.disconnect();
+      } catch (e) {}
     }
     bgmPlaying = false;
   }
 
-  // Lifecycle pause/resume
-  platform.onHide(() => pauseBgm());
+  function syncBgm(fromUserGesture = false) {
+    if (shouldPlayBgm()) {
+      startBgm(fromUserGesture);
+    } else {
+      pauseBgm();
+    }
+  }
+
+  // Lifecycle pause/resume (respects paused gameplay state)
+  platform.onHide(() => {
+    appHidden = true;
+    syncBgm();
+  });
   platform.onShow(() => {
-    if (unlocked && bgmEnabled) startBgm();
+    appHidden = false;
+    audioInterrupted = false;
+    syncBgm();
   });
 
-  // Start preloading on web immediately
-  preloadWebBuffers();
+  // Handle WeChat system audio interruptions (calls, voice messages, Siri)
+  if (platform.isWeChat && typeof wx !== 'undefined') {
+    if (typeof wx.onAudioInterruptionBegin === 'function') {
+      wx.onAudioInterruptionBegin(() => {
+        audioInterrupted = true;
+        pauseBgm();
+      });
+    }
+    if (typeof wx.onAudioInterruptionEnd === 'function') {
+      wx.onAudioInterruptionEnd(() => {
+        audioInterrupted = false;
+        syncBgm();
+      });
+    }
+  }
+
+  // Start immediately on title screen in WeChat Mini Game; preload on Web
+  if (platform.isWeChat) {
+    syncBgm();
+  } else {
+    preloadWebBuffers();
+  }
 
   return {
     get sfxEnabled() {
@@ -215,21 +412,43 @@ export function createAudioManager(platform) {
     get bgmEnabled() {
       return bgmEnabled;
     },
+    get bgmPaused() {
+      return bgmPausedByGame;
+    },
+    get isBgmPlaying() {
+      return bgmPlaying;
+    },
 
     unlock() {
-      if (!unlocked) {
-        unlocked = true;
-        if (!platform.isWeChat) {
-          const ac = ensureWebAudio();
-          if (ac && ac.state === 'suspended') {
-            ac.resume().catch(() => {});
-          }
-          preloadWebBuffers();
+      unlocked = true;
+      audioInterrupted = false;
+      if (!platform.isWeChat) {
+        const ac = ensureWebAudio();
+        preloadWebBuffers();
+        if (ac && ac.state !== 'running') {
+          ac.resume()
+            .then(() => {
+              if (audioCtx && audioCtx.state === 'running') {
+                if (webBgmNode && webBgmStartedAt === null) {
+                  webBgmStartedAt = audioCtx.currentTime;
+                }
+                syncBgm();
+              }
+            })
+            .catch(() => {});
         }
       }
-      if (bgmEnabled && !bgmPlaying) {
-        startBgm();
+      syncBgm(true);
+    },
+
+    setBgmPaused(paused) {
+      const next = !!paused;
+      if (bgmPausedByGame === next) {
+        if (next) pauseBgm();
+        return;
       }
+      bgmPausedByGame = next;
+      syncBgm();
     },
 
     play(name, opts = {}) {
@@ -251,7 +470,7 @@ export function createAudioManager(platform) {
 
       const ac = ensureWebAudio();
       if (!ac) return;
-      if (ac.state === 'suspended') {
+      if (ac.state !== 'running') {
         ac.resume().catch(() => {});
       }
       const buf = webBuffers[name];
@@ -283,11 +502,8 @@ export function createAudioManager(platform) {
     toggleBgm() {
       bgmEnabled = !bgmEnabled;
       platform.setStorage('bgmEnabled', bgmEnabled);
-      if (bgmEnabled) {
-        startBgm();
-      } else {
-        pauseBgm();
-      }
+      syncBgm(true);
+      if (sfxEnabled) this.play('ui');
       return bgmEnabled;
     },
 
@@ -297,11 +513,9 @@ export function createAudioManager(platform) {
       bgmEnabled = next;
       platform.setStorage('sfxEnabled', sfxEnabled);
       platform.setStorage('bgmEnabled', bgmEnabled);
+      syncBgm(true);
       if (next) {
-        startBgm();
         this.play('ui');
-      } else {
-        pauseBgm();
       }
       return next;
     },

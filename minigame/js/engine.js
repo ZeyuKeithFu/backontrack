@@ -382,6 +382,7 @@ export function createGameEngine({ platform, world, audio, controls }) {
     aircrafts.push(firstAc);
     queueNextSpawn('airliner');
 
+    audio.setBgmPaused(false);
     audio.play('ui');
   }
 
@@ -396,6 +397,7 @@ export function createGameEngine({ platform, world, audio, controls }) {
     world.resetWeather();
     controls.clearActiveInteractions(aircrafts);
     ambientSpawnTimer = 0.2;
+    audio.setBgmPaused(false);
     audio.play('ui');
   }
 
@@ -403,9 +405,11 @@ export function createGameEngine({ platform, world, audio, controls }) {
     if (state === GAME_STATES.PLAYING) {
       state = GAME_STATES.PAUSED;
       controls.clearActiveInteractions(aircrafts);
+      audio.setBgmPaused(true);
       audio.play('ui');
     } else if (state === GAME_STATES.PAUSED) {
       state = GAME_STATES.PLAYING;
+      audio.setBgmPaused(false);
       audio.play('ui');
     }
   }
@@ -414,6 +418,7 @@ export function createGameEngine({ platform, world, audio, controls }) {
     if (state === GAME_STATES.PLAYING) {
       state = GAME_STATES.PAUSED;
       controls.clearActiveInteractions(aircrafts);
+      audio.setBgmPaused(true);
     }
   }
 
@@ -432,12 +437,12 @@ export function createGameEngine({ platform, world, audio, controls }) {
     if (reason === 'crash') {
       gameOverTitle = '空中相撞';
       gameOverSub = '航班间距过近，发生碰撞';
-      audio.play('crash', { volume: 0.9 });
+      audio.play('crash', { volume: 0.72 });
       platform.vibrate('crash');
     } else if (reason === 'storm') {
       gameOverTitle = '遭遇雷击';
       gameOverSub = '航班在雷暴区停留过久';
-      audio.play('crash', { volume: 0.92 });
+      audio.play('crash', { volume: 0.74 });
       platform.vibrate('crash');
     } else {
       gameOverTitle = '失联过多';

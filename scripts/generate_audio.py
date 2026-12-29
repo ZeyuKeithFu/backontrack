@@ -173,25 +173,75 @@ def make_sfx_lost():
 
 
 def make_sfx_crash():
-    """Punchy stylized crash boom + filtered noise crackle."""
+    """Soft, cushioned stylized impact thud (warm, clean, non-startling)."""
     random.seed(42)
-    dur = 0.72
+    dur = 0.52
     n = int(dur * SR)
     out = [0.0] * n
-    lp = 0.0
-    phase = 0.0
+    lp1 = 0.0
+    lp2 = 0.0
+    lp3 = 0.0
+    phase_thud = 0.0
+    phase_knock = 0.0
+    phase_cue1 = 0.0
+    phase_cue2 = 0.0
+
     for i in range(n):
         t = i / SR
-        # Sub boom drop
-        f = 155 * math.exp(-t * 5.2) + 36
-        phase += 2 * math.pi * f / SR
-        boom = math.sin(phase) * math.exp(-t * 4.5) * 0.75
-        # Low-passed noise burst
+        # Smooth 12ms raised-cosine attack to avoid sudden startle snap
+        atk = 0.5 * (1.0 - math.cos(math.pi * min(1.0, t / 0.012)))
+        fade = 1.0 if t < dur - 0.06 else max(0.0, (dur - t) / 0.06)
+        fade *= fade
+
+        # 1. Warm cushioned low-mid thud (205Hz -> 88Hz, linear & distortion-free)
+        f_thud = 117.0 * math.exp(-t * 10.5) + 88.0
+        phase_thud += 2.0 * math.pi * f_thud / SR
+        thud = (
+            0.84 * math.sin(phase_thud)
+            + 0.16 * math.sin(2.0 * phase_thud) * math.exp(-t * 18.0)
+        ) * atk * math.exp(-t * 7.2) * 0.30
+
+        # 2. Brief warm woody knock (440Hz -> 235Hz) for clarity on mobile speakers
+        f_knock = 205.0 * math.exp(-t * 19.0) + 235.0
+        phase_knock += 2.0 * math.pi * f_knock / SR
+        knock = math.sin(phase_knock) * atk * math.exp(-t * 15.0) * 0.21
+
+        # 3. Soft damped descending two-tone low-marimba cue (D4 -> G3)
+        t1 = t - 0.01
+        if t1 >= 0.0:
+            atk1 = 0.5 * (1.0 - math.cos(math.pi * min(1.0, t1 / 0.010)))
+            e1 = atk1 * math.exp(-t1 * 12.0)
+            phase_cue1 += 2.0 * math.pi * 293.66 / SR
+            cue1 = (
+                math.sin(phase_cue1)
+                + 0.16 * math.sin(2.0 * phase_cue1) * math.exp(-t1 * 18.0)
+            ) * e1 * 0.14
+        else:
+            cue1 = 0.0
+
+        t2 = t - 0.09
+        if t2 >= 0.0:
+            atk2 = 0.5 * (1.0 - math.cos(math.pi * min(1.0, t2 / 0.012)))
+            e2 = atk2 * math.exp(-t2 * 7.5)
+            phase_cue2 += 2.0 * math.pi * 196.00 / SR
+            cue2 = (
+                math.sin(phase_cue2)
+                + 0.14 * math.sin(2.0 * phase_cue2) * math.exp(-t2 * 15.0)
+            ) * e2 * 0.17
+        else:
+            cue2 = 0.0
+
+        # 4. Gentle 3-pole low-passed air puff (<600Hz, zero high-frequency hiss)
         white = random.uniform(-1.0, 1.0)
-        cutoff = 0.35 * math.exp(-t * 3.0) + 0.04
-        lp += cutoff * (white - lp)
-        noise = lp * math.exp(-t * 4.8) * 0.95
-        out[i] = math.tanh((boom + noise) * 1.4) * 0.85
+        alpha = 0.11 * math.exp(-t * 5.0) + 0.035
+        lp1 += alpha * (white - lp1)
+        lp2 += alpha * (lp1 - lp2)
+        lp3 += alpha * (lp2 - lp3)
+        puff_atk = 0.5 * (1.0 - math.cos(math.pi * min(1.0, t / 0.018)))
+        puff = lp3 * puff_atk * math.exp(-t * 8.5) * 0.45
+
+        out[i] = (thud + knock + cue1 + cue2 + puff) * fade
+
     write_wav("sfx_crash.wav", out)
 
 

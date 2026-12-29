@@ -41,10 +41,11 @@ function bootstrap() {
     world.rebuild();
   });
 
-  // Unified Touch / Pointer routing: Audio unlock -> UI buttons -> Draw-Path Controller
+  // Unified Touch / Pointer routing: UI buttons -> Audio unlock -> Draw-Path Controller
   platform.onTouchStart((t) => {
+    const handledByUI = ui.handleTouchStart(t.x, t.y);
     audio.unlock();
-    if (ui.handleTouchStart(t.x, t.y)) {
+    if (handledByUI) {
       return;
     }
     if (engine.state === GAME_STATES.PLAYING) {
@@ -59,12 +60,12 @@ function bootstrap() {
   });
 
   platform.onTouchEnd((t) => {
+    audio.unlock();
     controls.handleTouchEnd(t);
   });
 
   // Desktop convenience shortcuts
   platform.onKeyDown((key) => {
-    audio.unlock();
     if (key === 'enter' || key === ' ') {
       if (engine.state === GAME_STATES.TITLE || engine.state === GAME_STATES.GAMEOVER) {
         engine.startNewGame();
@@ -74,6 +75,7 @@ function bootstrap() {
         engine.togglePause();
       }
     }
+    audio.unlock();
   });
 
   let lastTs = Date.now();
