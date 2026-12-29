@@ -95,27 +95,89 @@ function drawTowerRadar(ctx, tower, s) {
   ctx.restore();
 }
 
-function drawRunwayEntrancePill(ctx, x, y, text, color, isSnapped, s, worldW, worldH) {
+function drawVectorChevron(ctx, cx, cy, sz, angle, color) {
   ctx.save();
-  ctx.font = `800 ${Math.round(9.5 * s)}px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif`;
-  const textW = ctx.measureText(text).width;
-  const pillW = Math.max(54 * s, textW + 16 * s);
-  const pillH = 19 * s;
-  const cx = Math.max(pillW * 0.5 + 8 * s, Math.min(worldW - pillW * 0.5 - 8 * s, x));
-  const cy = Math.max(pillH * 0.5 + 8 * s, Math.min(worldH - pillH * 0.5 - 8 * s, y));
+  ctx.translate(cx, cy);
+  ctx.rotate(angle);
+  const u = sz / 8;
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(3.2 * u, 0);
+  ctx.lineTo(-2.2 * u, -3.4 * u);
+  ctx.lineTo(-0.9 * u, 0);
+  ctx.lineTo(-2.2 * u, 3.4 * u);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
 
-  ctx.fillStyle = isSnapped ? 'rgba(16, 185, 129, 0.95)' : 'rgba(15, 23, 42, 0.86)';
-  roundRectPath(ctx, cx - pillW * 0.5, cy - pillH * 0.5, pillW, pillH, pillH * 0.5);
+function drawVectorCheck(ctx, cx, cy, sz, color) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  const u = sz / 8;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = Math.max(1.5, 1.8 * u);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-3.1 * u, 0.2 * u);
+  ctx.lineTo(-0.8 * u, 2.6 * u);
+  ctx.lineTo(3.4 * u, -2.4 * u);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawDoubleChevronIcon(ctx, cx, cy, sz, dir, color) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  if (dir < 0) ctx.scale(-1, 1);
+  const u = sz / 8;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = Math.max(1.2, 1.45 * u);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  for (let i = 0; i < 2; i++) {
+    const ox = (i === 0 ? -1.8 : 1.5) * u;
+    ctx.beginPath();
+    ctx.moveTo(ox - 1.5 * u, -2.3 * u);
+    ctx.lineTo(ox + 1.1 * u, 0);
+    ctx.lineTo(ox - 1.5 * u, 2.3 * u);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawRunwayEntrancePill(ctx, x, y, text, isSnapped, iconKind, iconAngle, s, worldW, worldH) {
+  ctx.save();
+  ctx.font = `700 ${Math.round(9.5 * s)}px "PingFang SC", "Hiragino Sans GB", -apple-system, sans-serif`;
+  const textW = ctx.measureText(text).width;
+  const hasIcon = iconKind === 'chevron' || iconKind === 'check';
+  const iconW = hasIcon ? 8 * s : 0;
+  const iconGap = hasIcon ? 4 * s : 0;
+  const contentW = iconW + iconGap + textW;
+  const tagW = Math.max(46 * s, Math.ceil(contentW + 14 * s));
+  const tagH = 18.5 * s;
+  const tagR = Math.max(3, Math.round(4 * s));
+  const cx = Math.max(tagW * 0.5 + 8 * s, Math.min(worldW - tagW * 0.5 - 8 * s, x));
+  const cy = Math.max(tagH * 0.5 + 8 * s, Math.min(worldH - tagH * 0.5 - 8 * s, y));
+
+  // Pure borderless maritime chip (unified Ocean-Slate / Soft Reef-Teal)
+  ctx.fillStyle = isSnapped ? '#64ACA2' : 'rgba(16, 42, 61, 0.90)';
+  roundRectPath(ctx, cx - tagW * 0.5, cy - tagH * 0.5, tagW, tagH, tagR);
   ctx.fill();
 
-  ctx.strokeStyle = isSnapped ? '#FFFFFF' : color;
-  ctx.lineWidth = (isSnapped ? 1.8 : 1.5) * s;
-  ctx.stroke();
+  const ink = isSnapped ? '#102A3D' : '#F2F6F8';
+  const leftX = cx - contentW * 0.5;
+  if (iconKind === 'chevron') {
+    drawVectorChevron(ctx, leftX + iconW * 0.5, cy, 7.5 * s, iconAngle, '#7DC0B6');
+  } else if (iconKind === 'check') {
+    drawVectorCheck(ctx, leftX + iconW * 0.5, cy, 7.5 * s, ink);
+  }
 
-  ctx.fillStyle = '#FFFFFF';
-  ctx.textAlign = 'center';
+  ctx.fillStyle = ink;
+  ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText(text, cx, cy + 0.5 * s);
+  ctx.fillText(text, leftX + iconW + iconGap, cy + 0.5 * s);
   ctx.restore();
 }
 
@@ -218,20 +280,19 @@ function drawRunwayBeacon(ctx, r, time, s, isHighlighted, isActiveType, isSnappe
     if (isHighlighted) {
       let labelX = r.entryX;
       let labelY = r.entryY;
-      let labelText = isSnapped ? '已锁定 ✓' : '入口';
+      const labelText = isSnapped ? '已锁定' : '入口';
+      const iconKind = isSnapped ? 'check' : 'chevron';
       if (r.id === 'blue') {
         labelX = r.entryX;
         labelY = r.entryY + 34 * s;
-        if (!isSnapped) labelText = '▲ 入口';
       } else if (r.id === 'amber') {
         labelX = r.entryX - 4 * s;
         labelY = r.entryY - r.width * 0.58 - 14 * s;
-        if (!isSnapped) labelText = '◀ 入口';
       } else {
         labelX = r.entryX - Math.cos(r.heading) * 34 * s;
         labelY = r.entryY - Math.sin(r.heading) * 34 * s;
       }
-      drawRunwayEntrancePill(ctx, labelX, labelY, labelText, r.color, isSnapped, s, worldW, worldH);
+      drawRunwayEntrancePill(ctx, labelX, labelY, labelText, isSnapped, iconKind, r.heading, s, worldW, worldH);
     }
   } else {
     // Helipad compact circular landing zone hugging the pad rim
@@ -287,14 +348,15 @@ function drawRunwayBeacon(ctx, r, time, s, isHighlighted, isActiveType, isSnappe
     ctx.restore();
 
     if (isHighlighted) {
-      const labelText = isSnapped ? '已锁定 ✓' : '停机坪';
+      const labelText = isSnapped ? '已锁定' : '停机坪';
       drawRunwayEntrancePill(
         ctx,
         r.entryX,
         r.entryY + zoneR + 13 * s,
         labelText,
-        r.color,
         isSnapped,
+        isSnapped ? 'check' : 'none',
+        0,
         s,
         worldW,
         worldH
@@ -664,15 +726,16 @@ function drawAircraftBody(ctx, ac, time, scale) {
     ctx.arc(0, 0, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * ratio);
     ctx.stroke();
 
-    // Small fuel badge above plane
-    ctx.fillStyle = urgent ? '#EF4444' : '#F59E0B';
-    roundRectPath(ctx, -12 * scale, -34 * scale, 24 * scale, 13 * scale, 6 * scale);
+    // Small fuel badge above plane (borderless muted clay/sand, crisp 3px corners)
+    const fuelR = Math.max(2.5, Math.round(3 * scale));
+    ctx.fillStyle = urgent ? '#A65B56' : '#A68757';
+    roundRectPath(ctx, -12.5 * scale, -34 * scale, 25 * scale, 13.5 * scale, fuelR);
     ctx.fill();
-    ctx.fillStyle = '#FFFFFF';
-    ctx.font = `700 ${Math.round(8.5 * scale)}px -apple-system, sans-serif`;
+    ctx.fillStyle = '#F2F6F8';
+    ctx.font = `700 ${Math.round(8.5 * scale)}px "PingFang SC", -apple-system, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('低油', 0, -27.5 * scale);
+    ctx.fillText('低油', 0, -27.2 * scale);
   }
 
   // Thunderstorm lightning charge ring (fills toward 100% -> lightning crash Game Over)
@@ -680,12 +743,12 @@ function drawAircraftBody(ctx, ac, time, scale) {
     const stormR = (ac.lowFuel ? 25.5 : 21.5) * scale;
     const flash = 0.5 + 0.5 * Math.sin(time * (14 + stormExposure * 14));
 
-    ctx.fillStyle = `rgba(192, 132, 252, ${(0.08 + stormExposure * 0.16 * flash).toFixed(3)})`;
+    ctx.fillStyle = `rgba(167, 149, 186, ${(0.08 + stormExposure * 0.16 * flash).toFixed(3)})`;
     ctx.beginPath();
     ctx.arc(0, 0, stormR, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.strokeStyle = 'rgba(15, 23, 42, 0.45)';
+    ctx.strokeStyle = 'rgba(19, 38, 52, 0.48)';
     ctx.lineWidth = 3.2 * scale;
     ctx.beginPath();
     ctx.arc(0, 0, stormR, 0, Math.PI * 2);
@@ -693,28 +756,26 @@ function drawAircraftBody(ctx, ac, time, scale) {
 
     ctx.strokeStyle =
       stormExposure > 0.65
-        ? `rgba(248, 113, 113, ${(0.65 + flash * 0.35).toFixed(2)})`
-        : '#C084FC';
+        ? `rgba(200, 122, 114, ${(0.70 + flash * 0.30).toFixed(2)})`
+        : '#A795BA';
     ctx.lineWidth = 3.2 * scale;
     ctx.beginPath();
     ctx.arc(0, 0, stormR, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, stormExposure));
     ctx.stroke();
 
-    // Urgent storm badge stacked neatly above fuel badge if present
+    // Urgent storm badge stacked neatly above fuel badge if present (borderless)
     const badgeY = ac.lowFuel ? -48 * scale : -33 * scale;
-    const badgeW = 40 * scale;
+    const badgeW = 28 * scale;
     const badgeH = 13.5 * scale;
-    ctx.fillStyle = stormExposure > 0.65 ? 'rgba(185, 28, 28, 0.94)' : 'rgba(107, 33, 168, 0.94)';
-    roundRectPath(ctx, -badgeW * 0.5, badgeY, badgeW, badgeH, badgeH * 0.5);
+    const badgeR = Math.max(2.5, Math.round(3 * scale));
+    ctx.fillStyle = stormExposure > 0.65 ? '#9B5550' : '#4A4969';
+    roundRectPath(ctx, -badgeW * 0.5, badgeY, badgeW, badgeH, badgeR);
     ctx.fill();
-    ctx.strokeStyle = '#FDE047';
-    ctx.lineWidth = 1.0 * scale;
-    ctx.stroke();
-    ctx.fillStyle = '#FEF9C3';
-    ctx.font = `700 ${Math.round(8.5 * scale)}px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif`;
+    ctx.fillStyle = '#F2F6F8';
+    ctx.font = `700 ${Math.round(8.5 * scale)}px "PingFang SC", -apple-system, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('⚡ 雷暴', 0, badgeY + badgeH * 0.5 + 0.3 * scale);
+    ctx.fillText('雷暴', 0, badgeY + badgeH * 0.5 + 0.3 * scale);
 
     // Periodic crackling static spark near fuselage while inside storm
     if (isInStorm && Math.sin(time * 26 + ac.id * 2.1) > 0.45) {
@@ -724,25 +785,32 @@ function drawAircraftBody(ctx, ac, time, scale) {
         Math.cos(sparkA) * 14 * scale,
         Math.sin(sparkA) * 14 * scale,
         6 * scale,
-        '#FEF08A'
+        '#E6D6A8'
       );
     }
   } else if (isTailwind || isHeadwind) {
-    // Crisp directional wind speed badge (tailwind boost / headwind slowdown)
+    // Borderless directional wind speed badge with vector double-chevron icon (no text arrows)
     const badgeY = ac.lowFuel ? -48 * scale : -33 * scale;
-    const badgeW = 36 * scale;
+    const badgeW = 38 * scale;
     const badgeH = 13.5 * scale;
-    ctx.fillStyle = isTailwind ? 'rgba(13, 148, 136, 0.90)' : 'rgba(180, 83, 9, 0.90)';
-    roundRectPath(ctx, -badgeW * 0.5, badgeY, badgeW, badgeH, badgeH * 0.5);
+    const badgeR = Math.max(2.5, Math.round(3 * scale));
+    const badgeMidY = badgeY + badgeH * 0.5;
+    ctx.fillStyle = isTailwind ? '#2D6875' : '#8C704E';
+    roundRectPath(ctx, -badgeW * 0.5, badgeY, badgeW, badgeH, badgeR);
     ctx.fill();
-    ctx.strokeStyle = isTailwind ? 'rgba(153, 246, 228, 0.72)' : 'rgba(253, 230, 138, 0.72)';
-    ctx.lineWidth = 0.9 * scale;
-    ctx.stroke();
-    ctx.fillStyle = isTailwind ? '#F0FDFA' : '#FFFBEB';
-    ctx.font = `700 ${Math.round(8.5 * scale)}px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif`;
-    ctx.textAlign = 'center';
+
+    ctx.fillStyle = '#F2F6F8';
+    ctx.font = `700 ${Math.round(8.5 * scale)}px "PingFang SC", -apple-system, sans-serif`;
     ctx.textBaseline = 'middle';
-    ctx.fillText(isTailwind ? '顺风 »' : '« 逆风', 0, badgeY + badgeH * 0.5 + 0.3 * scale);
+    if (isTailwind) {
+      ctx.textAlign = 'left';
+      ctx.fillText('顺风', -badgeW * 0.5 + 4.5 * scale, badgeMidY + 0.3 * scale);
+      drawDoubleChevronIcon(ctx, badgeW * 0.5 - 7.5 * scale, badgeMidY, 6.2 * scale, 1, '#CFECE8');
+    } else {
+      drawDoubleChevronIcon(ctx, -badgeW * 0.5 + 7.5 * scale, badgeMidY, 6.2 * scale, -1, '#EBDAC6');
+      ctx.textAlign = 'right';
+      ctx.fillText('逆风', badgeW * 0.5 - 4.5 * scale, badgeMidY + 0.3 * scale);
+    }
   }
 
   // Rotate to heading for aircraft drawing + subtle aerodynamic wing bank while turning
@@ -1189,24 +1257,34 @@ function drawLightningBolt(ctx, x, y, sz, color) {
   ctx.restore();
 }
 
-function drawWeatherLabelPill(ctx, cx, topY, text, borderColor, textColor, scale, width, height) {
+function drawWeatherLabelPill(ctx, cx, topY, text, dotColor, scale, width, height) {
   ctx.save();
-  ctx.font = `700 ${Math.round(9.5 * scale)}px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif`;
-  const badgeW = Math.max(58 * scale, ctx.measureText(text).width + 18 * scale);
-  const badgeH = 19 * scale;
+  ctx.font = `600 ${Math.round(9.5 * scale)}px "PingFang SC", "Hiragino Sans GB", -apple-system, sans-serif`;
+  const textW = ctx.measureText(text).width;
+  const dotR = 2.4 * scale;
+  const contentW = dotR * 2 + 5 * scale + textW;
+  const badgeW = Math.max(48 * scale, Math.ceil(contentW + 14 * scale));
+  const badgeH = 18.5 * scale;
+  const badgeR = Math.max(3, Math.round(4 * scale));
   const bx = Math.max(badgeW * 0.5 + 10 * scale, Math.min(width - badgeW * 0.5 - 10 * scale, cx));
   const by = Math.max(48 * scale, Math.min(height - badgeH - 16 * scale, topY));
+  const midY = by + badgeH * 0.5;
 
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.82)';
-  roundRectPath(ctx, bx - badgeW * 0.5, by, badgeW, badgeH, badgeH * 0.5);
+  // Borderless Ocean-Slate weather tag with quiet status dot
+  ctx.fillStyle = 'rgba(16, 42, 61, 0.88)';
+  roundRectPath(ctx, bx - badgeW * 0.5, by, badgeW, badgeH, badgeR);
   ctx.fill();
-  ctx.strokeStyle = borderColor;
-  ctx.lineWidth = 1.15 * scale;
-  ctx.stroke();
-  ctx.fillStyle = textColor;
-  ctx.textAlign = 'center';
+
+  const leftX = bx - contentW * 0.5;
+  ctx.fillStyle = dotColor;
+  ctx.beginPath();
+  ctx.arc(leftX + dotR, midY, dotR, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#F2F6F8';
+  ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText(text, bx, by + badgeH * 0.5 + 0.4 * scale);
+  ctx.fillText(text, leftX + dotR * 2 + 5 * scale, midY + 0.4 * scale);
   ctx.restore();
 }
 
@@ -1275,14 +1353,13 @@ function drawStormUnderlay(ctx, world, time) {
   drawLightningBolt(ctx, 0, 0, (12 + strikeGlow * 4) * scale, strikeGlow > 0.35 ? '#FFFFFF' : '#FDE047');
   ctx.restore();
 
-  // 2. Upright top warning pill
+  // 2. Upright top warning tag (borderless Ocean-Slate + muted terracotta dot)
   drawWeatherLabelPill(
     ctx,
     weather.x,
     weather.y - r - 6 * scale,
-    '⚡ 雷暴区 · 绕行',
-    'rgba(248, 113, 113, 0.78)',
-    '#FEE2E2',
+    '雷暴区',
+    '#BD7E78',
     scale,
     width,
     height
@@ -1368,7 +1445,7 @@ export function drawWeatherUnderlay(ctx, world, time) {
   }
   ctx.restore();
 
-  // 2. Crisp upright explanatory label clamped cleanly inside screen bounds
+  // 2. Crisp upright zone label clamped cleanly inside screen bounds (borderless)
   const sinA = Math.sin(windAngle);
   const cosA = Math.cos(windAngle);
   const vertExtent = Math.hypot(rx * sinA, ry * cosA);
@@ -1376,9 +1453,8 @@ export function drawWeatherUnderlay(ctx, world, time) {
     ctx,
     weather.x,
     weather.y - vertExtent - 6 * scale,
-    '强风区 · 影响航速',
-    'rgba(125, 211, 252, 0.62)',
-    '#E0F2FE',
+    '强风区',
+    '#64ACA2',
     scale,
     width,
     height
@@ -1430,8 +1506,7 @@ export function drawWeatherWarning(ctx, world, time) {
       weather.x,
       weather.y + 21 * scale,
       '雷暴预警',
-      'rgba(248, 113, 113, 0.80)',
-      '#FEE2E2',
+      '#BD7E78',
       scale,
       width,
       height
@@ -1476,12 +1551,13 @@ export function drawWeatherWarning(ctx, world, time) {
   ctx.restore();
 
   const labelW = 34 * scale;
-  const labelH = 14 * scale;
-  ctx.fillStyle = 'rgba(14, 116, 144, 0.92)';
-  roundRectPath(ctx, ix - labelW * 0.5, iy + 18 * scale, labelW, labelH, labelH * 0.5);
+  const labelH = 15.5 * scale;
+  const labelR = Math.max(2.5, Math.round(3 * scale));
+  ctx.fillStyle = 'rgba(16, 42, 61, 0.88)';
+  roundRectPath(ctx, ix - labelW * 0.5, iy + 18 * scale, labelW, labelH, labelR);
   ctx.fill();
-  ctx.fillStyle = '#F0F9FF';
-  ctx.font = `700 ${Math.round(8.5 * scale)}px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif`;
+  ctx.fillStyle = '#F2F6F8';
+  ctx.font = `600 ${Math.round(8.5 * scale)}px "PingFang SC", -apple-system, sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText('强风', ix, iy + 18 * scale + labelH * 0.5 + 0.3 * scale);
@@ -1593,17 +1669,17 @@ export function drawParticlesAndPopups(ctx, particles, popups, scale) {
     ctx.textBaseline = 'middle';
 
     // Crisp outline for readability on ocean & island
-    ctx.lineWidth = 4 * scale;
-    ctx.strokeStyle = 'rgba(15, 23, 42, 0.72)';
+    ctx.lineWidth = 3.5 * scale;
+    ctx.strokeStyle = 'rgba(16, 42, 61, 0.78)';
     ctx.strokeText(pop.text, 0, 0);
-    ctx.fillStyle = pop.color || '#FFFFFF';
+    ctx.fillStyle = pop.color || '#F2F6F8';
     ctx.fillText(pop.text, 0, 0);
 
     if (pop.subText) {
-      ctx.font = `700 ${Math.round(11 * scale)}px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif`;
+      ctx.font = `600 ${Math.round(11 * scale)}px "PingFang SC", -apple-system, sans-serif`;
       ctx.lineWidth = 3 * scale;
       ctx.strokeText(pop.subText, 0, 17 * scale);
-      ctx.fillStyle = '#FDE047';
+      ctx.fillStyle = '#C5DDE9';
       ctx.fillText(pop.subText, 0, 17 * scale);
     }
 

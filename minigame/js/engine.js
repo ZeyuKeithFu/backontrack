@@ -478,9 +478,9 @@ export function createGameEngine({ platform, world, audio, controls }) {
     // Check unlock milestones to celebrate new runway / aircraft arrivals!
     const prevScore = score - gained;
     if (prevScore < AIRCRAFT_TYPES.prop.unlockScore && score >= AIRCRAFT_TYPES.prop.unlockScore) {
-      showToast('橙跑道已开放 · 轻机进场', 2.8);
+      showToast('橙跑道开放', 2.6);
     } else if (prevScore < AIRCRAFT_TYPES.heli.unlockScore && score >= AIRCRAFT_TYPES.heli.unlockScore) {
-      showToast('H 停机坪已开放 · 直升机进场', 2.8);
+      showToast('H 停机坪开放', 2.6);
     }
 
     // Audio & haptic feedback (rising pitch with combo!)
@@ -503,7 +503,7 @@ export function createGameEngine({ platform, world, audio, controls }) {
         : comboMult > 1
         ? `连续降落 +${gained}`
         : `降落 +${gained}`;
-    const mainColor = ac.type === 'rainbow' || comboMult > 1 ? '#FDE047' : '#FFFFFF';
+    const mainColor = ac.type === 'rainbow' || comboMult > 1 ? '#8CD4C9' : '#F2F6F8';
     // Offset popup neatly off the runway rollout lane so it never hides the landing plane & tire smoke!
     let popX = runway.entryX;
     let popY = runway.entryY - 24 * world.scale;
@@ -626,10 +626,10 @@ export function createGameEngine({ platform, world, audio, controls }) {
         });
         aircrafts.push(newAc);
         if (sp.type === 'rainbow') {
-          showToast('VIP 专机！蓝/橙跑道可降 +3分', 2.4);
+          showToast('VIP 专机 · 蓝/橙跑道 +3分', 2.4);
           audio.play('rainbow', { volume: 0.45 });
         } else if (sp.lowFuel) {
-          showToast('低油航班！优先降落 +2分', 2.4);
+          showToast('低油航班 · 优先降落 +2分', 2.4);
           audio.play('fuel', { volume: 0.65 });
         }
         pendingSpawns.splice(i, 1);
@@ -677,7 +677,7 @@ export function createGameEngine({ platform, world, audio, controls }) {
           audio.play('fuel', { volume: 0.7, throttleMs: 1200 });
         }
         if (ac.fuel <= 0) {
-          addPopup(ac.x, ac.y, '燃油耗尽', '#EF4444', `失联 ${lost + 1}/${GAME_CONFIG.maxLost}`, 15);
+          addPopup(ac.x, ac.y, '燃油耗尽', '#D4958E', `失联 ${lost + 1}/${GAME_CONFIG.maxLost}`, 15);
           aircrafts.splice(i, 1);
           lost += 1;
           audio.play('lost', { volume: 0.75 });
@@ -711,7 +711,7 @@ export function createGameEngine({ platform, world, audio, controls }) {
       ) {
         const ex = Math.max(36, Math.min(world.width - 36, ac.x));
         const ey = Math.max(platform.safeTop + 60, Math.min(world.height - 50, ac.y));
-        addPopup(ex, ey, '信号丢失', '#F87171', `失联 ${lost + 1}/${GAME_CONFIG.maxLost}`, 15);
+        addPopup(ex, ey, '信号丢失', '#D4958E', `失联 ${lost + 1}/${GAME_CONFIG.maxLost}`, 15);
         aircrafts.splice(i, 1);
         lost += 1;
         combo = 0;
