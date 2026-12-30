@@ -5,7 +5,24 @@ export const GAME_STATES = {
   GAMEOVER: 'gameover',
 };
 
-export const TUTORIAL_HINT = '按住飞机，拖向同色跑道入口';
+export const TUTORIAL_HINT = '沿弧线拖进跑道入口';
+
+export const ONBOARDING_TIPS = {
+  tutorialIdle: '沿弧线顺箭头切入',
+  tutorialIdleSub: '对准入口角度才可降落',
+  tutorialDragging: '继续拖进跑道入口',
+  tutorialDraggingSub: '角度对准后自动锁定',
+  tutorialLocked: '已锁定，松手降落',
+  tutorialRetryTap: '按住客机沿弧线拖',
+  tutorialRetryTapSub: '需对准入口角度才可降落',
+  tutorialRetryAngle: '切入角度不对',
+  tutorialRetryAngleSub: '沿下方弧线顺箭头进入扇区',
+  tutorialRetryCorridor: '请沿弧线拖动',
+  tutorialRetryCorridorSub: '从下方对准入口角度切入',
+  tutorialRetryShort: '请拖进入口框',
+  tutorialRetryShortSub: '变实线锁定后再松手',
+  wrongColor: '同色降落',
+};
 
 export const PALETTE = {
   oceanDeep: '#0B5E86',
@@ -88,7 +105,7 @@ export const AIRCRAFT_TYPES = {
     name: '彩虹 VIP 专机',
     color: '#F472B6',
     darkColor: '#DB2777',
-    runwayId: 'any_runway', // Can land on either fixed-wing runway
+    runwayId: 'blue', // Lands exclusively on main Blue Runway 36
     speedFactor: 1.48,
     turnRate: 2.10, // Fast sweeping jet radius (~34px)
     radiusFactor: 0.96,

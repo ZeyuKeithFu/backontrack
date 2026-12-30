@@ -1,3 +1,4 @@
+import { ONBOARDING_TIPS } from './constants.js';
 import { clearAircraftPath } from './aircraft.js';
 import {
   angleDiff,
@@ -14,10 +15,19 @@ const MAX_DRAFT_POINTS = 260;
  * - Phase 2 (Release): Converts draft stroke into a smooth, static, real-turning-radius flight path
  * - Supports multi-touch simultaneous path drawing across fingers
  */
-export function createControls({ platform, world, audio }) {
+export function createControls({ platform, world, audio, tutorial = null }) {
   let hasDrawnPath = false;
+  let feedbackHandler = null;
   // Map touchId -> { ac, startX, startY, hasDragged }
   const activeDraws = new Map();
+
+  function setFeedbackHandler(fn) {
+    feedbackHandler = typeof fn === 'function' ? fn : null;
+  }
+
+  function isDrawing() {
+    return activeDraws.size > 0;
+  }
 
   function clearDraft(ac) {
     if (!ac) return;
@@ -34,13 +44,14 @@ export function createControls({ platform, world, audio }) {
     }
   }
 
-  function findNearestAirborne(x, y, aircrafts) {
-    const grabRadius = Math.max(40, 46 * world.scale);
+  function findNearestAirborne(x, y, aircrafts, onlyId = null) {
+    const grabRadius = Math.max(onlyId ? 46 : 40, (onlyId ? 52 : 46) * world.scale);
     let best = null;
     let bestDist = grabRadius;
     for (let i = 0; i < aircrafts.length; i++) {
       const ac = aircrafts[i];
       if (ac.landed || ac.done) continue;
+      if (onlyId !== null && ac.id !== onlyId) continue;
       const d = Math.hypot(ac.x - x, ac.y - y);
       if (d < bestDist) {
         bestDist = d;
@@ -48,6 +59,39 @@ export function createControls({ platform, world, audio }) {
       }
     }
     return best;
+  }
+
+  function isPointNearRunway(r, x, y, extraRadiusMul = 1.15) {
+    if (!r) return false;
+    const dEntry = Math.hypot(x - r.entryX, y - r.entryY);
+    if (dEntry <= r.snapRadius * extraRadiusMul) return true;
+    if (r.kind === 'runway') {
+      const dirX = Math.cos(r.heading);
+      const dirY = Math.sin(r.heading);
+      const relX = x - r.entryX;
+      const relY = y - r.entryY;
+      const along = relX * dirX + relY * dirY;
+      const cross = Math.abs(-relX * dirY + relY * dirX);
+      if (along >= -28 * world.scale && along <= r.length + 12 * world.scale && cross <= r.width * 1.15) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function detectUnlockedStrokeFeedback(ac, draftPoints) {
+    if (!feedbackHandler || !draftPoints || draftPoints.length < 3) return;
+    const endPt = draftPoints[draftPoints.length - 1];
+
+    // Only gently nudge when player drags onto a wrong-color landing zone (angle entry is taught in first-run tutorial)
+    for (let i = 0; i < world.runways.length; i++) {
+      const r = world.runways[i];
+      if (r.accepts.includes(ac.type)) continue;
+      if (isPointNearRunway(r, endPt.x, endPt.y, 1.05)) {
+        feedbackHandler('wrongColor', r, ac);
+        return;
+      }
+    }
   }
 
   function getDraftApproachAngle(ac, x, y) {
@@ -137,8 +181,19 @@ export function createControls({ platform, world, audio }) {
   }
 
   function handleTouchStart(t, aircrafts) {
-    const hit = findNearestAirborne(t.x, t.y, aircrafts);
-    if (!hit) return false;
+    const inTutorial = !!(tutorial && tutorial.isBlocking);
+    const hit = findNearestAirborne(
+      t.x,
+      t.y,
+      aircrafts,
+      inTutorial ? tutorial.targetAircraftId : null
+    );
+    if (!hit) {
+      if (inTutorial) {
+        tutorial.triggerNudge();
+      }
+      return false;
+    }
 
     // If another touch was already drawing this same aircraft, detach that older touch
     for (const [tid, session] of activeDraws.entries()) {
@@ -155,7 +210,15 @@ export function createControls({ platform, world, audio }) {
       startY: t.y,
       hasDragged: false,
     });
-    hasDrawnPath = true;
+    if (inTutorial) {
+      tutorial.setPrompt(
+        ONBOARDING_TIPS.tutorialDragging,
+        'normal',
+        ONBOARDING_TIPS.tutorialDraggingSub
+      );
+    } else {
+      hasDrawnPath = true;
+    }
 
     audio.play('select', { volume: 0.65 });
     platform.vibrate('light');
@@ -184,6 +247,7 @@ export function createControls({ platform, world, audio }) {
     }
 
     // 1. If currently snapped to a runway, keep lock while finger stays nearby; unlock smoothly if pulled away
+    const inTutorial = !!(tutorial && tutorial.isBlocking);
     if (ac.draftLockedRunwayId) {
       const prevRwy = world.getRunwayById(ac.draftLockedRunwayId);
       if (isStillNearLockedRunway(prevRwy, tx, ty)) {
@@ -191,6 +255,13 @@ export function createControls({ platform, world, audio }) {
       }
       ac.draftLockedRunwayId = null;
       ac.draftSnapTarget = null;
+      if (inTutorial) {
+        tutorial.setPrompt(
+          ONBOARDING_TIPS.tutorialDragging,
+          'normal',
+          ONBOARDING_TIPS.tutorialDraggingSub
+        );
+      }
     }
 
     // 2. Append finger point responsively (100% finger-following draft stroke!)
@@ -203,12 +274,13 @@ export function createControls({ platform, world, audio }) {
 
     // 3. Check magnetic runway entrance snap (verified physically flyable at aircraft's real turning radius)
     const snapRwy = checkDraftRunwaySnap(ac, tx, ty);
-    if (snapRwy) {
+    if (snapRwy && (!inTutorial || snapRwy.id === 'blue')) {
       const candidatePts =
         Math.hypot(tx - pts[pts.length - 1].x, ty - pts[pts.length - 1].y) > 2
           ? pts.concat([{ x: tx, y: ty }])
           : pts;
-      if (testRunwayLandable(ac, candidatePts, snapRwy)) {
+      const corridorOk = !inTutorial || tutorial.evaluateCorridor(candidatePts).ok;
+      if (corridorOk && testRunwayLandable(ac, candidatePts, snapRwy)) {
         ac.draftLockedRunwayId = snapRwy.id;
         const anchor = getRunwayLockAnchor(snapRwy, world.scale);
         if (snapRwy.kind === 'runway') {
@@ -223,6 +295,9 @@ export function createControls({ platform, world, audio }) {
           ac.draftSnapTarget = { x: anchor.x, y: anchor.y };
         }
         snapRwy.pulseBoost = 0.75;
+        if (inTutorial) {
+          tutorial.setPrompt(ONBOARDING_TIPS.tutorialLocked, 'locked', '');
+        }
         audio.play('snap', { volume: 0.74 });
         platform.vibrate('light');
       }
@@ -238,6 +313,67 @@ export function createControls({ platform, world, audio }) {
     const ac = session.ac;
     ac.selected = false;
     activeDraws.delete(t.id);
+
+    const inTutorial = !!(tutorial && tutorial.isBlocking);
+    if (inTutorial) {
+      const wasDraftLocked = !!ac.draftLockedRunwayId;
+      const result = tutorial.validateTutorialRelease(
+        ac,
+        ac.draftPath,
+        session.hasDragged,
+        wasDraftLocked
+      );
+      if (result.ok && result.baked && result.baked.points.length >= 2) {
+        ac.path = result.baked.points;
+        ac.pathCursor = 0;
+        ac.pathSegDist = 0;
+        ac.pathTraveled = 0;
+        ac.pathEndAngle = result.baked.endAngle;
+        ac.lockedRunwayId = result.runway.id;
+        hasDrawnPath = true;
+        if (!wasDraftLocked) {
+          result.runway.pulseBoost = 0.8;
+          audio.play('snap', { volume: 0.74 });
+          platform.vibrate('light');
+        }
+        clearDraft(ac);
+        tutorial.complete();
+        return;
+      }
+
+      // Invalid or incomplete tutorial trace: reject silently without moving the plane and give a crisp cue
+      clearDraft(ac);
+      const blueRwy = world.getRunwayById('blue');
+      if (result.reason === 'tap') {
+        tutorial.setPrompt(
+          ONBOARDING_TIPS.tutorialRetryTap,
+          'retry',
+          ONBOARDING_TIPS.tutorialRetryTapSub
+        );
+      } else if (result.reason === 'angle') {
+        if (blueRwy) blueRwy.pulseBoost = 0.85;
+        if (tutorial.triggerAngleWarn) tutorial.triggerAngleWarn();
+        tutorial.setPrompt(
+          ONBOARDING_TIPS.tutorialRetryAngle,
+          'retry',
+          ONBOARDING_TIPS.tutorialRetryAngleSub
+        );
+      } else if (result.reason === 'corridor') {
+        if (tutorial.triggerAngleWarn) tutorial.triggerAngleWarn();
+        tutorial.setPrompt(
+          ONBOARDING_TIPS.tutorialRetryCorridor,
+          'retry',
+          ONBOARDING_TIPS.tutorialRetryCorridorSub
+        );
+      } else {
+        tutorial.setPrompt(
+          ONBOARDING_TIPS.tutorialRetryShort,
+          'retry',
+          ONBOARDING_TIPS.tutorialRetryShortSub
+        );
+      }
+      return;
+    }
 
     if (session.hasDragged && ac.draftPath && ac.draftPath.length >= 2 && !ac.landed && !ac.done) {
       const wasDraftLocked = !!ac.draftLockedRunwayId;
@@ -273,6 +409,8 @@ export function createControls({ platform, world, audio }) {
           snapRunway.pulseBoost = 0.75;
           audio.play('snap', { volume: 0.74 });
           platform.vibrate('light');
+        } else if (!ac.lockedRunwayId) {
+          detectUnlockedStrokeFeedback(ac, ac.draftPath);
         }
       } else {
         clearAircraftPath(ac);
@@ -319,6 +457,8 @@ export function createControls({ platform, world, audio }) {
     get hasDrawnPath() {
       return hasDrawnPath;
     },
+    isDrawing,
+    setFeedbackHandler,
     clearActiveInteractions,
     handleTouchStart,
     handleTouchMove,

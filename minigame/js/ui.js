@@ -1,5 +1,9 @@
-import { GAME_CONFIG, GAME_STATES, TUTORIAL_HINT } from './constants.js';
-import { roundRectPath } from './renderer.js';
+import { GAME_CONFIG, GAME_STATES, PALETTE } from './constants.js';
+import {
+  drawAircraftMiniIcon,
+  drawGuideRuleIcon,
+  roundRectPath,
+} from './renderer.js';
 import { drawTitleLogotype } from './titleLogo.js';
 
 const FONT_FAMILY =
@@ -59,8 +63,28 @@ function drawTrackedText(ctx, text, x, y, tracking, align = 'left') {
   return totalW;
 }
 
-export function createUI({ platform, world, audio, controls, engine }) {
+export function createUI({ platform, world, audio, controls, engine, tutorial = null }) {
   let buttons = [];
+  let guideOpen = false;
+  let guideTab = 0; // 0: 机型与跑道, 1: 天气与规则
+  let guideSource = 'title'; // 'title' | 'pause'
+  let seenGuide = !!platform.getStorage('seenGuide', false);
+
+  function openGuide(source = 'title') {
+    guideOpen = true;
+    guideSource = source;
+    if (!seenGuide) {
+      seenGuide = true;
+      platform.setStorage('seenGuide', true);
+    }
+    audio.play('ui');
+  }
+
+  function closeGuide() {
+    if (!guideOpen) return;
+    guideOpen = false;
+    audio.play('ui');
+  }
 
   function registerButton(id, x, y, w, h, onTap) {
     buttons.push({ id, x, y, w, h, onTap });
@@ -80,23 +104,38 @@ export function createUI({ platform, world, audio, controls, engine }) {
   function draw(ctx) {
     buttons = [];
     const state = engine.state;
+    if (guideOpen && state !== GAME_STATES.TITLE && state !== GAME_STATES.PAUSED) {
+      guideOpen = false;
+    }
+
     if (state === GAME_STATES.TITLE) {
-      drawTitleScreen(ctx);
+      drawTitleScreen(ctx, guideOpen);
+      if (guideOpen) {
+        drawGuideOverlay(ctx, 'title');
+      }
     } else if (state === GAME_STATES.PLAYING) {
-      drawHud(ctx);
+      if (tutorial && tutorial.isBlocking) {
+        drawTutorialBanner(ctx);
+      } else {
+        drawHud(ctx);
+      }
     } else if (state === GAME_STATES.PAUSED) {
       drawHud(ctx, true);
-      drawPauseOverlay(ctx);
+      if (guideOpen) {
+        drawGuideOverlay(ctx, 'pause');
+      } else {
+        drawPauseOverlay(ctx);
+      }
     } else if (state === GAME_STATES.GAMEOVER) {
       drawGameOverOverlay(ctx);
     }
 
-    if (engine.toastText && engine.toastAlpha > 0) {
+    if (engine.toastText && engine.toastAlpha > 0 && (!tutorial || !tutorial.isBlocking) && !guideOpen) {
       drawToast(ctx, engine.toastText, engine.toastAlpha);
     }
   }
 
-  function drawTitleScreen(ctx) {
+  function drawTitleScreen(ctx, isBackground = false) {
     const w = platform.width;
     const h = platform.height;
     const s = world.scale;
@@ -165,28 +204,91 @@ export function createUI({ platform, world, audio, controls, engine }) {
       ctx.fillText(unitText, tx, recY);
     }
 
-    // 3. Concise unboxed swipe-to-guide onboarding line right above the action dock
+    // 3. Unboxed 3-aircraft <-> 3-landing-zone visual pairing strip right above the action dock
     const dockH = Math.round(52 * s);
     const dockR = Math.max(4, Math.round(6 * s));
-    const dockGap = Math.round(10 * s);
+    const dockGap = Math.round(8 * s);
     const dockY = h - platform.safeBottom - Math.round(26 * s) - dockH;
 
-    const guideY = dockY - Math.round(20 * s);
-    drawPathGuideIcon(ctx, marginX + 9 * s, guideY, 15 * s, UI.textOnOcean);
+    const legendY = dockY - Math.round(22 * s);
+    const pairs = [
+      { types: ['airliner', 'rainbow'], label: '蓝跑道' },
+      { types: ['prop'], label: '橙跑道' },
+      { types: ['heli'], label: 'H停机坪' },
+    ];
+    ctx.font = `500 ${Math.round(11.5 * s)}px ${FONT_FAMILY}`;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = UI.textOnOcean;
-    ctx.font = `500 ${Math.round(12.5 * s)}px ${FONT_FAMILY}`;
-    ctx.fillText('按住飞机划线，引导至同色跑道', marginX + 23 * s, guideY + 0.5 * s);
+    const iconBox = Math.round(19 * s);
+    const iconPairGap = Math.round(2 * s);
+    const iconGap = Math.round(5 * s);
+    const itemWidths = pairs.map(
+      (p) =>
+        p.types.length * iconBox +
+        Math.max(0, p.types.length - 1) * iconPairGap +
+        iconGap +
+        ctx.measureText(p.label).width
+    );
+    const totalItemsW = itemWidths.reduce((sum, iw) => sum + iw, 0);
+    const sepGap = Math.min(Math.round(20 * s), Math.max(Math.round(10 * s), (contentW - totalItemsW) / 2));
 
-    // 4. Asymmetric Borderless Bottom Action Dock: cloud-white primary CTA + ocean-slate audio key
-    const audioW = dockH;
-    const ctaW = contentW - audioW - dockGap;
+    let lx = marginX;
+    for (let i = 0; i < pairs.length; i++) {
+      const p = pairs[i];
+      let curX = lx;
+      for (let ti = 0; ti < p.types.length; ti++) {
+        const iconType = p.types[ti];
+        drawAircraftMiniIcon(
+          ctx,
+          iconType,
+          curX + iconBox * 0.5,
+          legendY,
+          20.5 * s,
+          iconType === 'rainbow' ? 1.0 : engine.time,
+          true
+        );
+        curX += iconBox + (ti < p.types.length - 1 ? iconPairGap : 0);
+      }
+      ctx.fillStyle = UI.textOnOcean;
+      ctx.fillText(p.label, curX + iconGap, legendY + 0.5 * s);
+      lx += itemWidths[i];
+      if (i < pairs.length - 1) {
+        lx += sepGap;
+      }
+    }
+
+    // 4. Asymmetric Borderless Bottom Action Dock: cloud-white CTA + labeled Field Guide key + labeled audio key
+    const guideW = Math.round(66 * s);
+    const audioW = Math.round(52 * s);
+    const ctaW = contentW - guideW - audioW - dockGap * 2;
     const ctaX = marginX;
-    const audioX = ctaX + ctaW + dockGap;
+    const guideX = ctaX + ctaW + dockGap;
+    const audioX = guideX + guideW + dockGap;
 
     drawPrimaryButton(ctx, ctaX, dockY, ctaW, dockH, '开始调度', 'takeoff', s, dockR);
-    registerButton('start_game', ctaX, dockY, ctaW, dockH, () => engine.startNewGame());
+    if (!isBackground) {
+      registerButton('start_game', ctaX, dockY, ctaW, dockH, () => engine.startNewGame());
+    }
+
+    // Clearly labeled Field Guide ("玩法图鉴") key with subtle first-time reef-teal indicator dot
+    ctx.fillStyle = UI.surfaceHud;
+    roundRectPath(ctx, guideX, dockY, guideW, dockH, dockR);
+    ctx.fill();
+    drawGuideBookIcon(ctx, guideX + guideW / 2, dockY + 18 * s, 14.5 * s, UI.accentText);
+    ctx.fillStyle = UI.white;
+    ctx.font = `600 ${Math.round(10 * s)}px ${FONT_FAMILY}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('玩法图鉴', guideX + guideW / 2, dockY + 38.5 * s);
+    if (!seenGuide) {
+      ctx.fillStyle = UI.accent;
+      ctx.beginPath();
+      ctx.arc(guideX + guideW - 8 * s, dockY + 8 * s, 3.2 * s, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (!isBackground) {
+      registerButton('title_guide', guideX, dockY, guideW, dockH, () => openGuide('title'));
+    }
 
     const audioOn = audio.sfxEnabled || audio.bgmEnabled;
     ctx.fillStyle = audioOn ? UI.surfaceHud : UI.surfaceMuted;
@@ -196,13 +298,90 @@ export function createUI({ platform, world, audio, controls, engine }) {
     drawSpeakerIcon(
       ctx,
       audioX + audioW / 2,
-      dockY + dockH / 2,
-      15 * s,
+      dockY + 18 * s,
+      13.5 * s,
       audioOn,
       audioOn ? UI.white : UI.textDim
     );
-    registerButton('title_audio', audioX, dockY, audioW, dockH, () => audio.toggleAllAudio());
+    ctx.fillStyle = audioOn ? UI.textMuted : UI.textDim;
+    ctx.font = `500 ${Math.round(10 * s)}px ${FONT_FAMILY}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(audioOn ? '声音' : '静音', audioX + audioW / 2, dockY + 38.5 * s);
+    if (!isBackground) {
+      registerButton('title_audio', audioX, dockY, audioW, dockH, () => audio.toggleAllAudio());
+    }
 
+    ctx.restore();
+  }
+
+  function drawTutorialBanner(ctx) {
+    if (!tutorial) return;
+    const w = platform.width;
+    const s = world.scale;
+    const text = tutorial.promptText || '';
+    const subText = tutorial.promptSubText || '';
+    if (!text) return;
+
+    const tone = tutorial.promptTone;
+    const isLocked = tone === 'locked';
+    const isRetry = tone === 'retry';
+    const hasSub = !!subText;
+    const bannerY = platform.capsuleRect
+      ? platform.capsuleRect.bottom + Math.round(12 * s)
+      : platform.safeTop + Math.round(16 * s);
+
+    ctx.save();
+    ctx.font = `600 ${Math.round(13.5 * s)}px ${FONT_FAMILY}`;
+    const mainTextW = ctx.measureText(text).width;
+    const iconW = 14 * s;
+    const iconGap = 7 * s;
+    const mainSpan = iconW + iconGap + mainTextW;
+
+    let subTextW = 0;
+    if (hasSub) {
+      ctx.font = `500 ${Math.round(11 * s)}px ${FONT_FAMILY}`;
+      subTextW = ctx.measureText(subText).width;
+    }
+
+    const barW = Math.min(
+      w - 28 * s,
+      Math.max(182 * s, Math.ceil(Math.max(mainSpan, subTextW) + 28 * s))
+    );
+    const barH = hasSub ? Math.round(52 * s) : Math.round(36 * s);
+    const barR = Math.max(4, Math.round(6 * s));
+    const barX = Math.round((w - barW) / 2);
+    const mainY = hasSub ? bannerY + Math.round(18 * s) : bannerY + barH / 2;
+
+    ctx.fillStyle = isLocked ? UI.accent : UI.surface;
+    roundRectPath(ctx, barX, bannerY, barW, barH, barR);
+    ctx.fill();
+
+    const leftX = w / 2 - mainSpan / 2;
+    if (isLocked) {
+      drawMiniCheckIcon(ctx, leftX + iconW / 2, mainY, 12 * s, UI.ink);
+    } else if (isRetry) {
+      ctx.fillStyle = UI.accentWarn;
+      ctx.beginPath();
+      ctx.arc(leftX + iconW / 2, mainY, 3.6 * s, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      drawPathGuideIcon(ctx, leftX + iconW / 2, mainY, 13.5 * s, UI.accentText);
+    }
+
+    ctx.fillStyle = isLocked ? UI.ink : UI.white;
+    ctx.font = `600 ${Math.round(13.5 * s)}px ${FONT_FAMILY}`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, leftX + iconW + iconGap, mainY + 0.5 * s);
+
+    if (hasSub) {
+      ctx.fillStyle = isRetry ? UI.accentWarn : UI.accentText;
+      ctx.font = `500 ${Math.round(11 * s)}px ${FONT_FAMILY}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(subText, w / 2, bannerY + Math.round(38 * s));
+    }
     ctx.restore();
   }
 
@@ -277,33 +456,6 @@ export function createUI({ platform, world, audio, controls, engine }) {
       ctx.fill();
     }
 
-    // 3. Borderless unobtrusive gesture cue until player draws first path
-    if (!isDimmed && !controls.hasDrawnPath && engine.score < 3) {
-      const tutY = Math.max(topY + btnSize, barY + barH) + Math.round(14 * s);
-      ctx.font = `500 ${Math.round(11.5 * s)}px ${FONT_FAMILY}`;
-      const textW = ctx.measureText(TUTORIAL_HINT).width;
-      const iconW = 15 * s;
-      const iconGap = 7 * s;
-      const innerSpan = iconW + iconGap + textW;
-      const tutW = Math.min(w - 28 * s, Math.max(196 * s, Math.ceil(innerSpan + 26 * s)));
-      const tutH = Math.round(28 * s);
-      const tutR = Math.max(3, Math.round(4 * s));
-      const tutX = Math.round((w - tutW) / 2);
-      const tutMidY = tutY + tutH / 2;
-
-      ctx.fillStyle = UI.surfaceHud;
-      roundRectPath(ctx, tutX, tutY, tutW, tutH, tutR);
-      ctx.fill();
-
-      const contentLeft = w / 2 - innerSpan / 2;
-      drawPathGuideIcon(ctx, contentLeft + iconW / 2, tutMidY, 13.5 * s, UI.accentText);
-
-      ctx.fillStyle = UI.textPrimary;
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(TUTORIAL_HINT, contentLeft + iconW + iconGap, tutMidY + 0.5 * s);
-    }
-
     ctx.restore();
   }
 
@@ -346,13 +498,29 @@ export function createUI({ platform, world, audio, controls, engine }) {
     roundRectPath(ctx, cardX, cardY, cardW, cardH, cardR);
     ctx.fill();
 
-    // Left-aligned header
+    // Left-aligned header + right-aligned compact Field Guide shortcut
     let curY = cardY + pad;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = UI.white;
     ctx.font = `700 ${Math.round(20 * s)}px ${FONT_FAMILY}`;
     drawTrackedText(ctx, '已暂停', cardX + pad, curY + titleH / 2, 1.2 * s, 'left');
+
+    const guideBtnH = Math.round(28 * s);
+    const guideBtnW = Math.round(92 * s);
+    const guideBtnR = Math.max(3, Math.round(5 * s));
+    const guideBtnX = cardX + cardW - pad - guideBtnW;
+    const guideBtnY = curY + Math.round((titleH - guideBtnH) / 2);
+    ctx.fillStyle = UI.surfaceAlt;
+    roundRectPath(ctx, guideBtnX, guideBtnY, guideBtnW, guideBtnH, guideBtnR);
+    ctx.fill();
+    drawGuideBookIcon(ctx, guideBtnX + 16 * s, guideBtnY + guideBtnH / 2, 12.5 * s, UI.accentText);
+    ctx.fillStyle = UI.textPrimary;
+    ctx.font = `600 ${Math.round(11.5 * s)}px ${FONT_FAMILY}`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('玩法图鉴', guideBtnX + 29 * s, guideBtnY + guideBtnH / 2 + 0.5 * s);
+    registerButton('pause_guide', guideBtnX, guideBtnY, guideBtnW, guideBtnH, () => openGuide('pause'));
 
     // Audio switches (differentiated cleanly by surface tone, zero borders)
     curY += titleH + Math.round(18 * s);
@@ -443,16 +611,16 @@ export function createUI({ platform, world, audio, controls, engine }) {
     roundRectPath(ctx, cardX, cardY, cardW, cardH, cardR);
     ctx.fill();
 
-    // 1. Calm sea-mist cause title (no clashing red/purple on deep sea-slate!)
+    // 1. Calm sea-mist cause title (no redundant explanatory subtitle)
     let curY = cardY + pad;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = UI.textMuted;
     ctx.font = `600 ${Math.round(15 * s)}px ${FONT_FAMILY}`;
     drawTrackedText(ctx, engine.gameOverTitle, cardX + pad, curY + titleH / 2, 1.0 * s, 'left');
+    curY += titleH + Math.round(16 * s);
 
     // 2. Unboxed hero score + special "新纪录" tag ONLY when earned
-    curY += titleH + Math.round(16 * s);
     const scoreStr = `${engine.score}`;
     ctx.fillStyle = UI.white;
     ctx.font = `700 ${Math.round(52 * s)}px ${FONT_NUM}`;
@@ -544,6 +712,296 @@ export function createUI({ platform, world, audio, controls, engine }) {
     registerButton('over_home', cardX + pad + footW + gap, curY, footW, secondaryH, () =>
       engine.returnToTitle()
     );
+
+    ctx.restore();
+  }
+
+  function drawGuideOverlay(ctx, source = 'title') {
+    const w = platform.width;
+    const h = platform.height;
+    const s = world.scale;
+
+    ctx.save();
+    ctx.fillStyle = UI.backdropDeep;
+    ctx.fillRect(0, 0, w, h);
+
+    // Backdrop dismiss tap (registered first so card buttons sit above it in hit-test order)
+    registerButton('guide_backdrop', 0, 0, w, h, () => closeGuide());
+
+    const pad = Math.round(20 * s);
+    const cardW = Math.min(w - Math.round(30 * s), Math.round(334 * s));
+    const cardR = Math.max(6, Math.round(8 * s));
+    const innerW = cardW - pad * 2;
+    const gap = Math.round(8 * s);
+
+    const headerH = Math.round(28 * s);
+    const tabH = Math.round(34 * s);
+    const rowH = Math.round(52 * s);
+    const listH = rowH * 4;
+    const noteH = Math.round(22 * s);
+    const footerH = Math.round(44 * s);
+
+    const cardH =
+      pad +
+      headerH +
+      Math.round(14 * s) +
+      tabH +
+      Math.round(10 * s) +
+      listH +
+      Math.round(10 * s) +
+      1 +
+      Math.round(12 * s) +
+      noteH +
+      Math.round(18 * s) +
+      footerH +
+      pad;
+
+    const cardX = Math.round((w - cardW) / 2);
+    const minCardY = platform.capsuleRect ? platform.capsuleRect.bottom + 8 : platform.safeTop + 8;
+    const cardY = Math.max(minCardY, Math.round((h - cardH) / 2));
+
+    // Eat taps inside the card so tapping non-button areas never closes it accidentally
+    registerButton('guide_card_eat', cardX, cardY, cardW, cardH, () => {});
+
+    ctx.fillStyle = UI.surface;
+    roundRectPath(ctx, cardX, cardY, cardW, cardH, cardR);
+    ctx.fill();
+
+    // 1. Header: Title + Borderless Close Key
+    let curY = cardY + pad;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = UI.white;
+    ctx.font = `700 ${Math.round(18 * s)}px ${FONT_FAMILY}`;
+    drawTrackedText(ctx, '玩法图鉴', cardX + pad, curY + headerH / 2, 1.0 * s, 'left');
+
+    const closeSize = headerH;
+    const closeX = cardX + cardW - pad - closeSize;
+    const closeR = Math.max(4, Math.round(5 * s));
+    ctx.fillStyle = UI.surfaceAlt;
+    roundRectPath(ctx, closeX, curY, closeSize, closeSize, closeR);
+    ctx.fill();
+    drawCloseIcon(ctx, closeX + closeSize / 2, curY + closeSize / 2, 11 * s, UI.textPrimary);
+    registerButton('guide_close_x', closeX, curY, closeSize, closeSize, () => closeGuide());
+
+    // 2. Borderless 2-Tab Switcher
+    curY += headerH + Math.round(14 * s);
+    const tabR = Math.max(4, Math.round(5 * s));
+    ctx.fillStyle = UI.surfaceMuted;
+    roundRectPath(ctx, cardX + pad, curY, innerW, tabH, tabR);
+    ctx.fill();
+
+    const inset = Math.round(3 * s);
+    const singleTabW = (innerW - inset * 2) / 2;
+    const singleTabH = tabH - inset * 2;
+    const tabLabels = ['机型与跑道', '天气与规则'];
+    for (let i = 0; i < 2; i++) {
+      const tx = cardX + pad + inset + i * singleTabW;
+      const ty = curY + inset;
+      const active = guideTab === i;
+      if (active) {
+        ctx.fillStyle = UI.surfaceAlt;
+        roundRectPath(ctx, tx, ty, singleTabW, singleTabH, Math.max(3, tabR - 1));
+        ctx.fill();
+      }
+      ctx.fillStyle = active ? UI.white : UI.textMuted;
+      ctx.font = `${active ? 600 : 500} ${Math.round(12.5 * s)}px ${FONT_FAMILY}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(tabLabels[i], tx + singleTabW / 2, ty + singleTabH / 2 + 0.5 * s);
+      registerButton(`guide_tab_${i}`, tx, curY, singleTabW, tabH, () => {
+        if (guideTab !== i) {
+          guideTab = i;
+          audio.play('ui');
+        }
+      });
+    }
+
+    // 3. Content Rows (fixed 4-row band)
+    curY += tabH + Math.round(10 * s);
+    const iconColW = Math.round(38 * s);
+    const textX = cardX + pad + iconColW + Math.round(6 * s);
+
+    if (guideTab === 0) {
+      const vipRwys = world.getMatchingRunways('rainbow');
+      const vipRunwayLabel =
+        vipRwys.length === 1 && vipRwys[0].id === 'blue' ? '蓝跑道 36' : '蓝/橙跑道';
+
+      const rows = [
+        {
+          type: 'airliner',
+          name: '海岛客机',
+          desc: '航速平稳，降落蓝色跑道',
+          runwayLabel: '蓝跑道 36',
+          dotColor: PALETTE.blue,
+          pts: '+1分',
+          accentPts: false,
+        },
+        {
+          type: 'prop',
+          name: '轻型螺旋桨机',
+          desc: '航速较快，降落橙色跑道',
+          runwayLabel: '橙跑道 27',
+          dotColor: PALETTE.amber,
+          pts: '+1分',
+          accentPts: false,
+        },
+        {
+          type: 'heli',
+          name: '救援直升机',
+          desc: '任意方向直降 H 停机坪',
+          runwayLabel: 'H 停机坪',
+          dotColor: PALETTE.green,
+          pts: '+2分',
+          accentPts: true,
+        },
+        {
+          type: 'rainbow',
+          name: '彩虹 VIP 专机',
+          desc: '航速最快，仅降落蓝色跑道',
+          runwayLabel: vipRunwayLabel,
+          dotColor: PALETTE.blue,
+          pts: '+3分',
+          accentPts: true,
+        },
+      ];
+
+      for (let i = 0; i < rows.length; i++) {
+        const row = rows[i];
+        const ry = curY + i * rowH;
+        const midY = ry + rowH / 2;
+
+        if (i > 0) {
+          ctx.fillStyle = UI.divider;
+          ctx.fillRect(cardX + pad, ry, innerW, 1);
+        }
+
+        // Exact native aircraft vector icon
+        drawAircraftMiniIcon(ctx, row.type, cardX + pad + iconColW / 2, midY, 27 * s, engine.time);
+
+        // Name + concise rule
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = UI.white;
+        ctx.font = `600 ${Math.round(13 * s)}px ${FONT_FAMILY}`;
+        ctx.fillText(row.name, textX, midY - 8.5 * s);
+
+        ctx.fillStyle = UI.textMuted;
+        ctx.font = `500 ${Math.round(10.5 * s)}px ${FONT_FAMILY}`;
+        ctx.fillText(row.desc, textX, midY + 9 * s);
+
+        // Right-aligned runway color chip + score value
+        const rightEdge = cardX + cardW - pad;
+        ctx.font = `600 ${Math.round(10 * s)}px ${FONT_FAMILY}`;
+        const tagTextW = ctx.measureText(row.runwayLabel).width;
+        const dotR = 2.6 * s;
+        const tagW = Math.ceil(dotR * 2 + 5 * s + tagTextW + 12 * s);
+        const tagH = Math.round(18 * s);
+        const tagX = rightEdge - tagW;
+        const tagY = midY - 17 * s;
+
+        ctx.fillStyle = UI.surfaceAlt;
+        roundRectPath(ctx, tagX, tagY, tagW, tagH, Math.max(3, Math.round(4 * s)));
+        ctx.fill();
+
+        ctx.fillStyle = row.dotColor;
+        ctx.beginPath();
+        ctx.arc(tagX + 6 * s + dotR, tagY + tagH / 2, dotR, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = UI.textPrimary;
+        ctx.textAlign = 'left';
+        ctx.fillText(row.runwayLabel, tagX + 6 * s + dotR * 2 + 4.5 * s, tagY + tagH / 2 + 0.4 * s);
+
+        ctx.textAlign = 'right';
+        ctx.fillStyle = row.accentPts ? UI.accentText : UI.textDim;
+        ctx.font = `700 ${Math.round(11 * s)}px ${FONT_NUM}`;
+        ctx.fillText(row.pts, rightEdge - 2 * s, midY + 10 * s);
+      }
+    } else {
+      const ruleRows = [
+        {
+          icon: 'wind',
+          name: '强风区',
+          desc: '顺风加速、逆风减速，不改变航线',
+        },
+        {
+          icon: 'storm',
+          name: '雷暴区',
+          desc: '停留过久将遭雷击结束，及时绕行',
+        },
+        {
+          icon: 'fuel',
+          name: '低油航班',
+          desc: '油尽算失联，优先降落额外 +2分',
+        },
+        {
+          icon: 'safety',
+          name: '防撞与信号',
+          desc: '相撞即败；出界扣信号格（满5结束）',
+        },
+      ];
+
+      for (let i = 0; i < ruleRows.length; i++) {
+        const row = ruleRows[i];
+        const ry = curY + i * rowH;
+        const midY = ry + rowH / 2;
+
+        if (i > 0) {
+          ctx.fillStyle = UI.divider;
+          ctx.fillRect(cardX + pad, ry, innerW, 1);
+        }
+
+        drawGuideRuleIcon(ctx, row.icon, cardX + pad + iconColW / 2, midY, 27 * s);
+
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = UI.white;
+        ctx.font = `600 ${Math.round(13 * s)}px ${FONT_FAMILY}`;
+        ctx.fillText(row.name, textX, midY - 8.5 * s);
+
+        ctx.fillStyle = UI.textMuted;
+        ctx.font = `500 ${Math.round(10.8 * s)}px ${FONT_FAMILY}`;
+        ctx.fillText(row.desc, textX, midY + 9 * s);
+      }
+    }
+
+    // 4. Bottom tip line
+    curY += listH + Math.round(10 * s);
+    ctx.fillStyle = UI.divider;
+    ctx.fillRect(cardX + pad, curY, innerW, 1);
+
+    curY += 1 + Math.round(12 * s);
+    const tipText =
+      guideTab === 0
+        ? '拖进同色降落区自动锁定，点按飞机可重画'
+        : '连续降落触发连击加分，遇红圈改线避让';
+    const tipMidY = curY + noteH / 2;
+    drawPathGuideIcon(ctx, cardX + pad + 7 * s, tipMidY, 13 * s, UI.accentText);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = UI.textMuted;
+    ctx.font = `500 ${Math.round(11 * s)}px ${FONT_FAMILY}`;
+    ctx.fillText(tipText, cardX + pad + 20 * s, tipMidY + 0.5 * s);
+
+    // 5. Footer actions
+    curY += noteH + Math.round(18 * s);
+    const btnR = Math.max(4, Math.round(6 * s));
+    if (source === 'title') {
+      const replayW = Math.round((innerW - gap) * 0.46);
+      const okW = innerW - gap - replayW;
+      drawSecondaryButton(ctx, cardX + pad, curY, replayW, footerH, '重看引导', s, btnR);
+      registerButton('guide_replay_tutorial', cardX + pad, curY, replayW, footerH, () => {
+        guideOpen = false;
+        engine.startTutorialGame();
+      });
+
+      drawCenteredPrimaryButton(ctx, cardX + pad + replayW + gap, curY, okW, footerH, '知道了', s, btnR);
+      registerButton('guide_ok', cardX + pad + replayW + gap, curY, okW, footerH, () => closeGuide());
+    } else {
+      drawCenteredPrimaryButton(ctx, cardX + pad, curY, innerW, footerH, '返回暂停', s, btnR);
+      registerButton('guide_back_pause', cardX + pad, curY, innerW, footerH, () => closeGuide());
+    }
 
     ctx.restore();
   }
@@ -773,6 +1231,82 @@ export function createUI({ platform, world, audio, controls, engine }) {
     ctx.restore();
   }
 
+  /**
+   * Minimalist open-manual vector icon for the Field Guide button (no raw text "?").
+   */
+  function drawGuideBookIcon(ctx, cx, cy, sz, color) {
+    ctx.save();
+    ctx.translate(cx, cy);
+    const u = sz / 16;
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = Math.max(1.4, 1.65 * u);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    // Open field manual twin pages
+    ctx.beginPath();
+    ctx.moveTo(0, -4.6 * u);
+    ctx.quadraticCurveTo(-3.4 * u, -6.2 * u, -6.8 * u, -4.8 * u);
+    ctx.lineTo(-6.8 * u, 4.8 * u);
+    ctx.quadraticCurveTo(-3.4 * u, 3.4 * u, 0, 5.2 * u);
+    ctx.quadraticCurveTo(3.4 * u, 3.4 * u, 6.8 * u, 4.8 * u);
+    ctx.lineTo(6.8 * u, -4.8 * u);
+    ctx.quadraticCurveTo(3.4 * u, -6.2 * u, 0, -4.6 * u);
+    ctx.stroke();
+
+    // Center spine
+    ctx.beginPath();
+    ctx.moveTo(0, -4.6 * u);
+    ctx.lineTo(0, 5.2 * u);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawCloseIcon(ctx, cx, cy, sz, color) {
+    ctx.save();
+    ctx.translate(cx, cy);
+    const r = sz * 0.42;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = Math.max(1.6, sz * 0.16);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-r, -r);
+    ctx.lineTo(r, r);
+    ctx.moveTo(r, -r);
+    ctx.lineTo(-r, r);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawMiniCheckIcon(ctx, cx, cy, sz, color) {
+    ctx.save();
+    ctx.translate(cx, cy);
+    const u = sz / 12;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = Math.max(1.6, 1.9 * u);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-4.2 * u, 0.3 * u);
+    ctx.lineTo(-1.1 * u, 3.4 * u);
+    ctx.lineTo(4.6 * u, -3.2 * u);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawCenteredPrimaryButton(ctx, x, y, w, h, label, s, r) {
+    const rad = r !== undefined ? r : Math.max(4, Math.round(6 * s));
+    ctx.fillStyle = UI.white;
+    roundRectPath(ctx, x, y, w, h, rad);
+    ctx.fill();
+
+    ctx.fillStyle = UI.ink;
+    ctx.font = `700 ${Math.round(14.5 * s)}px ${FONT_FAMILY}`;
+    ctx.textBaseline = 'middle';
+    drawTrackedText(ctx, label, x + w / 2, y + h / 2 + 0.5 * s, 1.0 * s, 'center');
+  }
+
   function drawPrimaryButton(ctx, x, y, w, h, label, iconKind, s, r) {
     const rad = r !== undefined ? r : Math.max(4, Math.round(6 * s));
     ctx.fillStyle = UI.white;
@@ -827,6 +1361,11 @@ export function createUI({ platform, world, audio, controls, engine }) {
   }
 
   return {
+    get isGuideOpen() {
+      return guideOpen;
+    },
+    openGuide,
+    closeGuide,
     draw,
     handleTouchStart,
   };
