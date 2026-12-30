@@ -166,7 +166,7 @@ export function createWorld(platform) {
         width: Math.max(22, 25 * scale),
         entryRadius: Math.max(22, 26 * scale),
         snapRadius: Math.max(36, 44 * scale),
-        accepts: ['prop', 'rainbow'],
+        accepts: ['prop'],
         pulseBoost: 0,
       },
       {

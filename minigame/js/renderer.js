@@ -1,4 +1,4 @@
-import { PALETTE } from './constants.js';
+import { AIRCRAFT_TYPES, PALETTE } from './constants.js';
 import { traceSmoothClosedCurve } from './world.js';
 
 export function roundRectPath(ctx, x, y, w, h, r) {
@@ -184,7 +184,8 @@ function drawRunwayEntrancePill(ctx, x, y, text, isSnapped, iconKind, iconAngle,
 function drawRunwayBeacon(ctx, r, time, s, isHighlighted, isActiveType, isSnapped, worldW, worldH) {
   ctx.save();
   const boost = r.pulseBoost || 0;
-  const baseAlpha = isHighlighted ? 1.0 : isActiveType ? 0.7 : 0.22;
+  // Keep all 3 landing areas visibly recognizable from second 1 so players naturally map 3 zones -> 3 aircraft
+  const baseAlpha = isHighlighted ? 1.0 : isActiveType ? 0.72 : 0.48;
 
   if (r.kind === 'runway') {
     ctx.save();
@@ -283,8 +284,9 @@ function drawRunwayBeacon(ctx, r, time, s, isHighlighted, isActiveType, isSnappe
       const labelText = isSnapped ? '已锁定' : '入口';
       const iconKind = isSnapped ? 'check' : 'chevron';
       if (r.id === 'blue') {
-        labelX = r.entryX;
-        labelY = r.entryY + 34 * s;
+        // Place neatly to the left of threshold so northbound approach paths never cross through the label
+        labelX = r.entryX - r.width * 0.58 - 28 * s;
+        labelY = r.entryY + 4 * s;
       } else if (r.id === 'amber') {
         labelX = r.entryX - 4 * s;
         labelY = r.entryY - r.width * 0.58 - 14 * s;
@@ -937,8 +939,8 @@ function drawJetlinerVector(ctx, accent, darkAccent) {
   ctx.closePath();
   ctx.fill();
 
-  // Tail stabilizers
-  ctx.fillStyle = darkAccent;
+  // Tail stabilizers (crisp white base with signature livery tips so tail never blends into ocean)
+  ctx.fillStyle = '#F8FAFC';
   ctx.beginPath();
   ctx.moveTo(-12, 1.5);
   ctx.lineTo(-17.5, 8);
@@ -947,6 +949,22 @@ function drawJetlinerVector(ctx, accent, darkAccent) {
   ctx.lineTo(-19.5, -8);
   ctx.lineTo(-17.5, -8);
   ctx.lineTo(-12, -1.5);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = accent;
+  ctx.beginPath();
+  ctx.moveTo(-15.5, 5.6);
+  ctx.lineTo(-17.5, 8);
+  ctx.lineTo(-19.5, 8);
+  ctx.lineTo(-18.2, 5.6);
+  ctx.closePath();
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(-15.5, -5.6);
+  ctx.lineTo(-17.5, -8);
+  ctx.lineTo(-19.5, -8);
+  ctx.lineTo(-18.2, -5.6);
   ctx.closePath();
   ctx.fill();
 
@@ -1685,6 +1703,148 @@ export function drawParticlesAndPopups(ctx, particles, popups, scale) {
 
     ctx.restore();
   }
+  ctx.restore();
+}
+
+/**
+ * Renders an exact miniature top-down aircraft vector for the Field Guide card.
+ */
+export function drawAircraftMiniIcon(ctx, type, cx, cy, size, time = 0, withShadow = false) {
+  const spec = AIRCRAFT_TYPES[type] || AIRCRAFT_TYPES.airliner;
+  const s = size / 38;
+  if (withShadow) {
+    ctx.save();
+    ctx.translate(cx + 1.1 * (size / 20), cy + 1.7 * (size / 20));
+    ctx.rotate(-0.52);
+    ctx.scale(type === 'heli' ? s * 1.16 : s, type === 'heli' ? s * 1.16 : s);
+    ctx.fillStyle = 'rgba(7, 24, 38, 0.30)';
+    traceAircraftSilhouette(ctx, type);
+    ctx.fill();
+    ctx.restore();
+  }
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(-0.52);
+  ctx.scale(s, s);
+  if (type === 'airliner') {
+    drawJetlinerVector(ctx, spec.color, spec.darkColor);
+  } else if (type === 'prop') {
+    drawPropPlaneVector(ctx, spec.color, spec.darkColor, time * 12);
+  } else if (type === 'heli') {
+    ctx.scale(1.16, 1.16);
+    drawHelicopterVector(ctx, spec.color, spec.darkColor, time * 4 + 0.55);
+  } else if (type === 'rainbow') {
+    drawRainbowJetVector(ctx, time);
+  }
+  ctx.restore();
+}
+
+/**
+ * Renders minimalist native vector emblems for Weather & Rules entries in the Field Guide card.
+ */
+export function drawGuideRuleIcon(ctx, kind, cx, cy, size) {
+  const u = size / 28;
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  if (kind === 'wind') {
+    // Soft reef-blue elliptical slipstream + directional flow chevrons
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.16)';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 12.5 * u, 8.8 * u, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = '#7DD3FC';
+    ctx.lineWidth = Math.max(1.3, 1.7 * u);
+    const ys = [-3.8 * u, 0, 3.8 * u];
+    const lens = [6.5 * u, 9.0 * u, 6.5 * u];
+    for (let i = 0; i < ys.length; i++) {
+      ctx.beginPath();
+      ctx.moveTo(-lens[i] * 0.9, ys[i]);
+      ctx.lineTo(lens[i] * 0.55, ys[i]);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = '#F2F6F8';
+    ctx.beginPath();
+    ctx.moveTo(2.4 * u, -3.4 * u);
+    ctx.lineTo(6.4 * u, 0);
+    ctx.lineTo(2.4 * u, 3.4 * u);
+    ctx.stroke();
+  } else if (kind === 'storm') {
+    // Dark thunderhead disc + crisp lightning bolt
+    ctx.fillStyle = 'rgba(124, 58, 237, 0.28)';
+    ctx.beginPath();
+    ctx.arc(0, 0, 11.2 * u, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = '#BD7E78';
+    ctx.lineWidth = Math.max(1.2, 1.5 * u);
+    ctx.setLineDash([3.6 * u, 2.8 * u]);
+    ctx.beginPath();
+    ctx.arc(0, 0, 10.6 * u, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    drawLightningBolt(ctx, 0, 0, 7.2 * u, '#FDE047');
+  } else if (kind === 'fuel') {
+    // Low-fuel countdown arc with centered droplet/alert dot
+    const r = 9.5 * u;
+    ctx.strokeStyle = 'rgba(226, 240, 248, 0.16)';
+    ctx.lineWidth = Math.max(2.0, 2.5 * u);
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#F59E0B';
+    ctx.beginPath();
+    ctx.arc(0, 0, r, -Math.PI / 2, Math.PI * 0.48);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#EF4444';
+    ctx.beginPath();
+    ctx.arc(0, 0, r, -Math.PI / 2, -Math.PI * 0.12);
+    ctx.stroke();
+
+    // Exclamation mark inside fuel ring
+    ctx.fillStyle = '#F2F6F8';
+    roundRectPath(ctx, -1.2 * u, -4.5 * u, 2.4 * u, 5.6 * u, 1 * u);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(0, 3.6 * u, 1.35 * u, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (kind === 'safety') {
+    // Collision warning ring (top-left) + 5 aviation signal bars (bottom-right)
+    ctx.fillStyle = 'rgba(239, 68, 68, 0.22)';
+    ctx.beginPath();
+    ctx.arc(-4.2 * u, -3.5 * u, 6.4 * u, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#EF4444';
+    ctx.lineWidth = Math.max(1.3, 1.5 * u);
+    ctx.beginPath();
+    ctx.arc(-4.2 * u, -3.5 * u, 6.4 * u, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = '#F2F6F8';
+    roundRectPath(ctx, -5.0 * u, -6.5 * u, 1.6 * u, 3.8 * u, 0.7 * u);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(-4.2 * u, -1.1 * u, 0.9 * u, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Mini 4 signal bars representing radio lost-signal lives
+    const barW = 2.0 * u;
+    const barGap = 1.6 * u;
+    const baseX = -0.8 * u;
+    const baseY = 9.5 * u;
+    for (let i = 0; i < 4; i++) {
+      const h = (4.2 + i * 1.6) * u;
+      ctx.fillStyle = i < 3 ? '#64ACA2' : '#23455C';
+      roundRectPath(ctx, baseX + i * (barW + barGap), baseY - h, barW, h, 0.7 * u);
+      ctx.fill();
+    }
+  }
+
   ctx.restore();
 }
 

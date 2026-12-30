@@ -1,4 +1,4 @@
-import { AIRCRAFT_TYPES, GAME_CONFIG, GAME_STATES, PALETTE } from './constants.js';
+import { AIRCRAFT_TYPES, GAME_CONFIG, GAME_STATES, ONBOARDING_TIPS, PALETTE } from './constants.js';
 import {
   beginAircraftLanding,
   checkRunwayLanding,
@@ -11,12 +11,13 @@ import {
  * manages game state, spawning, combo scoring, collision & near-miss warnings,
  * low-fuel emergencies, weather events, particles, floating popups, and ambient title demo.
  */
-export function createGameEngine({ platform, world, audio, controls }) {
+export function createGameEngine({ platform, world, audio, controls, tutorial = null }) {
   let state = GAME_STATES.TITLE;
   let time = 0;
 
   let score = 0;
   let bestScore = platform.getStorage('bestScore', 0);
+  let feedbackCooldown = 0;
   let isNewBest = false;
   let lost = 0;
   let landedCount = 0;
@@ -47,9 +48,29 @@ export function createGameEngine({ platform, world, audio, controls }) {
   // Ambient title-screen airplanes so start screen feels alive
   let ambientSpawnTimer = 0.6;
 
-  function showToast(text, duration = 2.0) {
+  function showToast(text, duration = 1.6) {
     toastText = text;
     toastTimer = duration;
+  }
+
+  function handleControlFeedback(kind, runway, ac) {
+    if (state !== GAME_STATES.PLAYING) return;
+    if (tutorial && tutorial.isBlocking) return;
+    if (feedbackCooldown > 0 || score >= 8) return;
+
+    if (kind === 'wrongColor') {
+      if (ac) {
+        world.getMatchingRunways(ac.type).forEach((r) => {
+          r.pulseBoost = 1.0;
+        });
+      }
+      showToast(ONBOARDING_TIPS.wrongColor, 1.4);
+      feedbackCooldown = 6.0;
+    }
+  }
+
+  if (controls && typeof controls.setFeedbackHandler === 'function') {
+    controls.setFeedbackHandler(handleControlFeedback);
   }
 
   function addPopup(x, y, text, color = '#FFFFFF', subText = '', fontSize = 16) {
@@ -344,7 +365,7 @@ export function createGameEngine({ platform, world, audio, controls }) {
     aircrafts.push(ac);
   }
 
-  function startNewGame() {
+  function startNewGame(options = {}) {
     state = GAME_STATES.PLAYING;
     score = 0;
     isNewBest = false;
@@ -355,6 +376,9 @@ export function createGameEngine({ platform, world, audio, controls }) {
     maxCombo = 0;
     comboTimer = 0;
     gameOverReason = '';
+    feedbackCooldown = 0;
+    toastText = '';
+    toastTimer = 0;
     aircrafts = [];
     pendingSpawns = [];
     warningPairs = [];
@@ -363,27 +387,52 @@ export function createGameEngine({ platform, world, audio, controls }) {
     popups = [];
     world.resetWeather();
     controls.clearActiveInteractions(aircrafts);
+    if (tutorial) tutorial.reset();
 
     spawnInterval = GAME_CONFIG.baseSpawnIntervalSec;
-    spawnTimer = 2.6;
     weatherTimer = GAME_CONFIG.weatherInitialDelaySec;
 
-    // Spawn first calm blue airliner right away so action starts in <1s
-    const firstX = world.width * 0.22;
-    const firstY = platform.safeTop + 88;
-    const firstAc = createAircraft({
-      type: 'airliner',
-      x: firstX,
-      y: firstY,
-      angle: Math.PI * 0.34,
-      scale: world.scale,
-    });
-    firstAc.hasEnteredScreen = true;
-    aircrafts.push(firstAc);
-    queueNextSpawn('airliner');
+    const shouldRunTutorial =
+      !!tutorial &&
+      (options.forceTutorial === true || (!options.skipTutorial && !tutorial.isCompleted()));
+
+    if (shouldRunTutorial) {
+      // Single-step spotlight onboarding: freeze 1 blue airliner in lower-right ocean until locked
+      const firstAc = createAircraft({
+        type: 'airliner',
+        x: world.width * 0.75,
+        y: world.height * 0.75,
+        angle: Math.PI * 0.94,
+        scale: world.scale,
+      });
+      firstAc.hasEnteredScreen = true;
+      aircrafts.push(firstAc);
+      tutorial.start(firstAc);
+      // Gentle lead-in after tutorial completes so player sees their first plane land cleanly
+      spawnTimer = 2.4;
+    } else {
+      // Spawn first calm blue airliner right away so action starts in <1s
+      spawnTimer = 2.6;
+      const firstX = world.width * 0.22;
+      const firstY = platform.safeTop + 88;
+      const firstAc = createAircraft({
+        type: 'airliner',
+        x: firstX,
+        y: firstY,
+        angle: Math.PI * 0.34,
+        scale: world.scale,
+      });
+      firstAc.hasEnteredScreen = true;
+      aircrafts.push(firstAc);
+      queueNextSpawn('airliner');
+    }
 
     audio.setBgmPaused(false);
     audio.play('ui');
+  }
+
+  function startTutorialGame() {
+    startNewGame({ forceTutorial: true });
   }
 
   function returnToTitle() {
@@ -394,8 +443,11 @@ export function createGameEngine({ platform, world, audio, controls }) {
     particles = [];
     skidMarks = [];
     popups = [];
+    toastText = '';
+    toastTimer = 0;
     world.resetWeather();
     controls.clearActiveInteractions(aircrafts);
+    if (tutorial) tutorial.reset();
     ambientSpawnTimer = 0.2;
     audio.setBgmPaused(false);
     audio.play('ui');
@@ -426,6 +478,7 @@ export function createGameEngine({ platform, world, audio, controls }) {
     state = GAME_STATES.GAMEOVER;
     gameOverReason = reason;
     controls.clearActiveInteractions(aircrafts);
+    if (tutorial) tutorial.reset();
 
     if (score > bestScore) {
       bestScore = score;
@@ -475,12 +528,14 @@ export function createGameEngine({ platform, world, audio, controls }) {
     landedCount += 1;
     if (ac.type === 'rainbow') rainbowLandedCount += 1;
 
-    // Check unlock milestones to celebrate new runway / aircraft arrivals!
+    // Silent visual runway ripple on unlock milestones (zero noisy text banners)
     const prevScore = score - gained;
     if (prevScore < AIRCRAFT_TYPES.prop.unlockScore && score >= AIRCRAFT_TYPES.prop.unlockScore) {
-      showToast('橙跑道开放', 2.6);
+      const amberRwy = world.getRunwayById('amber');
+      if (amberRwy) amberRwy.pulseBoost = 1.0;
     } else if (prevScore < AIRCRAFT_TYPES.heli.unlockScore && score >= AIRCRAFT_TYPES.heli.unlockScore) {
-      showToast('H 停机坪开放', 2.6);
+      const heliPad = world.getRunwayById('heli');
+      if (heliPad) heliPad.pulseBoost = 1.0;
     }
 
     // Audio & haptic feedback (rising pitch with combo!)
@@ -551,6 +606,9 @@ export function createGameEngine({ platform, world, audio, controls }) {
     if (toastTimer > 0) {
       toastTimer = Math.max(0, toastTimer - dt);
     }
+    if (feedbackCooldown > 0) {
+      feedbackCooldown = Math.max(0, feedbackCooldown - dt);
+    }
     if (shakeTimer > 0) {
       shakeTimer = Math.max(0, shakeTimer - dt);
     }
@@ -560,8 +618,17 @@ export function createGameEngine({ platform, world, audio, controls }) {
     const dt = Math.min(rawDt, 0.05);
     time += dt;
 
-    world.update(dt, state === GAME_STATES.PLAYING);
+    const tutorialBlocking = !!(state === GAME_STATES.PLAYING && tutorial && tutorial.isBlocking);
+    world.update(dt, state === GAME_STATES.PLAYING && !tutorialBlocking);
     updateParticlesAndPopups(dt);
+    if (state === GAME_STATES.PLAYING && tutorial) {
+      tutorial.update(dt);
+    }
+
+    // Freeze simulation cleanly while player traces the single-step onboarding curve
+    if (tutorialBlocking) {
+      return;
+    }
 
     // Title screen peaceful ambient sky
     if (state === GAME_STATES.TITLE) {
@@ -626,17 +693,15 @@ export function createGameEngine({ platform, world, audio, controls }) {
         });
         aircrafts.push(newAc);
         if (sp.type === 'rainbow') {
-          showToast('VIP 专机 · 蓝/橙跑道 +3分', 2.4);
           audio.play('rainbow', { volume: 0.45 });
         } else if (sp.lowFuel) {
-          showToast('低油航班 · 优先降落 +2分', 2.4);
           audio.play('fuel', { volume: 0.65 });
         }
         pendingSpawns.splice(i, 1);
       }
     }
 
-    // 3. Dynamic weather system (strong wind corridor / thunderstorm cell)
+    // 3. Dynamic weather system (strong wind corridor / thunderstorm cell — self-explanatory visuals, zero top toast)
     if (score >= GAME_CONFIG.weatherUnlockScore && world.weather.phase === 'idle') {
       weatherTimer -= dt;
       if (weatherTimer <= 0) {
@@ -828,6 +893,7 @@ export function createGameEngine({ platform, world, audio, controls }) {
     getUnlockedTypesSet,
     showToast,
     startNewGame,
+    startTutorialGame,
     returnToTitle,
     togglePause,
     pauseIfPlaying,
